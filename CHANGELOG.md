@@ -7,6 +7,19 @@ publishes a GitHub release with that section as its notes.
 
 ## Unreleased
 
+## v0.8.0 — 2026-11-29
+
+### Added
+
+- Serverless functions: `Client.Functions` (`FunctionsService`) wraps every functions operation of
+  the public API. `List`, `Create`, `Get`, `Update` (who may call it, `MaxConcurrency`) and
+  `Delete`; `Deploy` for one inline file and `DeployZip` for a zip of a folder (sent as multipart,
+  dependencies installed at build), both with `Environment` variables and secrets;
+  `ListVersions` and `ActivateVersion` to roll back; `ListKeys`, `CreateKey` and `RevokeKey`;
+  `Invoke` to run a function with an event; `ListInvocations` and `GetInvocation` for its logs;
+  `GetMetrics`; and `ListSchedules`, `CreateSchedule`, `UpdateSchedule` (pause and resume) and
+  `DeleteSchedule`.
+
 ## v0.7.0 — 2026-11-28
 
 ### Added

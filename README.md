@@ -87,7 +87,7 @@ a `Client` does not show it. `c.Me.Get(ctx)` describes the key; `c.Me.Revoke(ctx
 `c.Instances`, `c.Networks`, `c.Subnets`, `c.FirewallRules`, `c.PublicIPs`,
 `c.PortForwardingRules`, `c.SecurityGroups`, `c.LoadBalancers`, `c.Volumes`, `c.Snapshots`,
 `c.Databases`, `c.Kubernetes`, `c.ObjectStorage`, `c.Buckets`, `c.SSHKeys`, `c.Webhooks`,
-`c.Migrate`, `c.DNS`, `c.Domains`, `c.Registry`, `c.IAM`, `c.Certificates`, `c.Operations`,
+`c.Migrate`, `c.DNS`, `c.Domains`, `c.Registry`, `c.Functions`, `c.IAM`, `c.Certificates`, `c.Operations`,
 `c.Catalog` (regions, plans, images, disk offerings, database engines, Kubernetes versions, price
 estimates), `c.Billing` (credit, receipts, usage) and `c.Me`.
 
@@ -350,6 +350,30 @@ tok, err := c.Registry.CreateToken(ctx, pantech.CreateRegistryTokenRequest{
 
 `RegistryToken` prints without its `Secret`. `GetNamespace` answers `REGISTRY_NAMESPACE_NOT_SET`
 until a namespace is claimed (`pantech.CodeRegistryNamespaceNotSet`).
+
+## Serverless functions
+
+`c.Functions` runs your code on each request to its own URL, on a schedule, or when invoked. Create
+a function, deploy its code (one file, or a zip with its dependencies), and call it:
+
+```go
+fn, err := c.Functions.Create(ctx, pantech.CreateFunctionRequest{Name: "hello", ZoneID: "af-abj-1", Auth: pantech.FunctionAuthPublic})
+_, err = c.Functions.Deploy(ctx, fn.ID, pantech.DeployFunctionRequest{
+	FunctionSettings: pantech.FunctionSettings{
+		Runtime:     pantech.FunctionRuntimeNodeJS22,
+		Environment: []pantech.FunctionEnvironmentVariable{{Name: "TOKEN", Value: os.Getenv("TOKEN"), Secret: true}},
+	},
+	Source: pantech.FunctionSourceFile{Filename: "index.mjs", Content: `export async function handler(event) {
+  return { status: 200, body: "hello " + (event.query.name ?? "world") };
+}`},
+})
+// Once ListVersions shows the version ready, fn.URL answers. Or run it from here:
+res, err := c.Functions.Invoke(ctx, fn.ID, map[string]any{"query": map[string]string{"name": "Ada"}})
+```
+
+`DeployZip` sends a zip of a folder (up to 25 MiB); `ListInvocations` and `GetInvocation` read its
+logs, `GetMetrics` its calls and durations, and `CreateSchedule` calls it on a cron or rate
+expression. See the [guide](https://docs.pantechdynamics.com/compute/serverless-functions).
 
 ## Teams and access policies
 

@@ -78,6 +78,7 @@ type Client struct {
 	DNS                 *DNSService
 	Domains             *DomainsService
 	Registry            *RegistryService
+	Functions           *FunctionsService
 	IAM                 *IAMService
 	Certificates        *CertificatesService
 	ObjectStorage       *ObjectStorageService
@@ -210,6 +211,7 @@ func NewClient(opts ...Option) (*Client, error) {
 	c.DNS = &DNSService{c}
 	c.Domains = &DomainsService{c}
 	c.Registry = &RegistryService{c}
+	c.Functions = &FunctionsService{c}
 	c.IAM = &IAMService{c}
 	c.Certificates = &CertificatesService{c}
 	c.ObjectStorage = &ObjectStorageService{c}
@@ -402,10 +404,19 @@ func readCapped(r io.Reader) ([]byte, error) {
 	return data, nil
 }
 
+// multipartBody is a body already encoded as multipart/form-data, with its
+// boundary in contentType (FunctionsService.DeployZip).
+type multipartBody struct {
+	data        []byte
+	contentType string
+}
+
 func encodeBody(body any) ([]byte, string, error) {
 	switch b := body.(type) {
 	case nil:
 		return nil, "", nil
+	case multipartBody:
+		return b.data, b.contentType, nil
 	case json.RawMessage:
 		return b, "application/json", nil
 	case []byte:

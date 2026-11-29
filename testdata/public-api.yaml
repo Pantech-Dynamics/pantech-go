@@ -53,7 +53,7 @@ tags:
   - name: Functions
     description: "Code that runs on each request to its own URL, billed per request and run time."
   - name: Object storage
-    description: "S3-compatible buckets for files, backups and assets, used with any S3 tool through access keys. Closed beta: enabled per organization. Stored data is billed per GiB-month; requests and transfer are free during the beta."
+    description: "S3-compatible buckets for files, backups and assets, used with any S3 tool through access keys. Closed beta: enabled per organization. Stored data is billed per GiB-month; data sent out and requests are billed too."
   - name: Security groups
     description: Reusable firewalls for standard instances.
   - name: Volumes
@@ -5678,7 +5678,7 @@ paths:
       description: |-
         Creates a bucket. It is usable once `state` is `active`, usually within seconds; follow `operation_id` or get the bucket. Objects are reached with any S3 tool at `endpoint` using path-style addressing (`<endpoint>/<bucket>/<key>`) and an access key.
 
-        Stored data is billed per GiB-month, measured hourly; an empty bucket costs nothing. Requests and transfer are not charged during the beta.
+        Stored data is billed per GiB-month, measured hourly; an empty bucket costs nothing. Data sent out and requests are billed too; data in, deletes and abandoned multipart uploads are free.
 
         **Idempotency:** a retry with the same `Idempotency-Key` returns the first bucket.
 
@@ -8029,7 +8029,7 @@ paths:
             `INSUFFICIENT_SCOPE`: the API key lacks the scope this endpoint needs. Use a key with that scope.
             `FORBIDDEN`: the member who created the key may not do this in the organization. Use a key created by an owner or admin.
             `AI_APPS_DISABLED`: the organization has turned AI app access off. An owner can turn it on in the console under Organization › AI apps.
-            `FUNCTIONS_UNAVAILABLE`: functions are in preview and not available to this organization yet.
+            `FUNCTIONS_UNAVAILABLE`: functions are not available to this organization.
             `FUNCTION_LIMIT_REACHED`: the organization already has the most functions allowed. Delete one, or contact support to raise the limit.
           content:
             "application/problem+json":
@@ -8195,7 +8195,7 @@ paths:
             `INSUFFICIENT_SCOPE`: the API key lacks the scope this endpoint needs. Use a key with that scope.
             `FORBIDDEN`: the member who created the key may not do this in the organization. Use a key created by an owner or admin.
             `AI_APPS_DISABLED`: the organization has turned AI app access off. An owner can turn it on in the console under Organization › AI apps.
-            `FUNCTIONS_UNAVAILABLE`: functions are in preview and not available to this organization yet.
+            `FUNCTIONS_UNAVAILABLE`: functions are not available to this organization.
           content:
             "application/problem+json":
               schema:
@@ -8382,7 +8382,7 @@ paths:
             `INSUFFICIENT_SCOPE`: the API key lacks the scope this endpoint needs. Use a key with that scope.
             `FORBIDDEN`: the member who created the key may not do this in the organization. Use a key created by an owner or admin.
             `AI_APPS_DISABLED`: the organization has turned AI app access off. An owner can turn it on in the console under Organization › AI apps.
-            `FUNCTIONS_UNAVAILABLE`: functions are in preview and not available to this organization yet.
+            `FUNCTIONS_UNAVAILABLE`: functions are not available to this organization.
           content:
             "application/problem+json":
               schema:
@@ -8566,7 +8566,7 @@ paths:
             `INSUFFICIENT_SCOPE`: the API key lacks the scope this endpoint needs. Use a key with that scope.
             `FORBIDDEN`: the member who created the key may not do this in the organization. Use a key created by an owner or admin.
             `AI_APPS_DISABLED`: the organization has turned AI app access off. An owner can turn it on in the console under Organization › AI apps.
-            `FUNCTIONS_UNAVAILABLE`: functions are in preview and not available to this organization yet.
+            `FUNCTIONS_UNAVAILABLE`: functions are not available to this organization.
             `FUNCTION_KEY_LIMIT_REACHED`: the function already has 10 keys. Revoke one first.
           content:
             "application/problem+json":
@@ -9212,7 +9212,7 @@ paths:
             `INSUFFICIENT_SCOPE`: the API key lacks the scope this endpoint needs. Use a key with that scope.
             `FORBIDDEN`: the member who created the key may not do this in the organization. Use a key created by an owner or admin.
             `AI_APPS_DISABLED`: the organization has turned AI app access off. An owner can turn it on in the console under Organization › AI apps.
-            `FUNCTIONS_UNAVAILABLE`: functions are in preview and not available to this organization yet.
+            `FUNCTIONS_UNAVAILABLE`: functions are not available to this organization.
             `FUNCTION_SCHEDULE_LIMIT_REACHED`: the function already has 10 schedules. Delete one first.
           content:
             "application/problem+json":
@@ -9328,7 +9328,7 @@ paths:
             `INSUFFICIENT_SCOPE`: the API key lacks the scope this endpoint needs. Use a key with that scope.
             `FORBIDDEN`: the member who created the key may not do this in the organization. Use a key created by an owner or admin.
             `AI_APPS_DISABLED`: the organization has turned AI app access off. An owner can turn it on in the console under Organization › AI apps.
-            `FUNCTIONS_UNAVAILABLE`: functions are in preview and not available to this organization yet.
+            `FUNCTIONS_UNAVAILABLE`: functions are not available to this organization.
           content:
             "application/problem+json":
               schema:
@@ -9576,7 +9576,7 @@ paths:
             `INSUFFICIENT_SCOPE`: the API key lacks the scope this endpoint needs. Use a key with that scope.
             `FORBIDDEN`: the member who created the key may not do this in the organization. Use a key created by an owner or admin.
             `AI_APPS_DISABLED`: the organization has turned AI app access off. An owner can turn it on in the console under Organization › AI apps.
-            `FUNCTIONS_UNAVAILABLE`: functions are in preview and not available to this organization yet.
+            `FUNCTIONS_UNAVAILABLE`: functions are not available to this organization.
           content:
             "application/problem+json":
               schema:
@@ -33157,7 +33157,7 @@ components:
           type: array
           items:
             type: string
-          description: "Key prefixes anyone may read without a key, sorted. Empty is wholly private."
+          description: "Key prefixes anyone may read without a key, sorted. Empty is wholly private; `[\"\"]` (one empty prefix) is public read for every object."
         state:
           type: string
           enum: [provisioning, active, updating, deleting, failed, unknown]
@@ -33232,7 +33232,7 @@ components:
           type: array
           items:
             type: string
-          description: "Key prefixes anyone may read without a key, e.g. `public/`. At most 20."
+          description: "Key prefixes anyone may read without a key, e.g. `public/`. At most 20. `[\"\"]` (one empty prefix) makes every object public read."
     UpdateBucketRequest:
       type: object
       description: "Send only what changes."
@@ -33252,7 +33252,7 @@ components:
           type: array
           items:
             type: string
-          description: "Replaces the public prefixes; an empty list makes the bucket wholly private."
+          description: "Replaces the public prefixes: `[\"\"]` (one empty prefix) makes every object public read, and an empty list makes the bucket wholly private."
     ObjectStorageStatus:
       type: object
       required: [enabled, endpoint, beta]
@@ -36915,6 +36915,15 @@ components:
         on_demand:
           type: boolean
           description: "Allow rotate now. Needs it enabled for your organization."
+        fallback_policy:
+          type: string
+          description: "What happens if the dynamic IP path becomes unreachable. `static` (default): fall back to the instance's static IP. `block` (kill switch, requires Pantech agent 0.5.3+): block outbound traffic until the path recovers while keeping inbound static-IP access alive. Omitted on update preserves the current setting."
+          enum:
+            - static
+            - block
+        paused:
+          type: boolean
+          description: "When true, pauses scheduled rotations while holding the current dynamic IP (billing continues at the active tier; rotate now still works). When false, resumes the schedule from now. Omitted on update preserves the current setting."
     AddressRotation:
       type: object
       required:
@@ -36922,6 +36931,8 @@ components:
         - schedule
         - connections
         - on_demand
+        - fallback_policy
+        - paused
         - state
         - surcharge_percent
         - on_demand_used
@@ -36945,6 +36956,15 @@ components:
         on_demand:
           type: boolean
           description: "Whether rotate now is allowed."
+        fallback_policy:
+          type: string
+          description: "`static`: falls back to the instance's static IP if unreachable. `block`: fail-closed kill switch blocks outbound traffic until restored."
+          enum:
+            - static
+            - block
+        paused:
+          type: boolean
+          description: "Whether scheduled rotations are currently paused to hold the active dynamic IP."
         state:
           type: string
           description: "`enabling` until the first dynamic IP is ready, `active`, `degraded` (active on reduced capacity, or the dynamic IP is not reachable and outbound traffic uses the instance's static IP until it is restored; see `failure_reason`), `disabling`, `off`, or `failed` (see `failure_reason`)."
