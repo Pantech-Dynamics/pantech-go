@@ -577,3 +577,115 @@ func (s *FunctionsService) UpdateSchedule(ctx context.Context, functionID, sched
 func (s *FunctionsService) DeleteSchedule(ctx context.Context, functionID, scheduleID string, opts ...RequestOption) error {
 	return s.c.Do(ctx, "DELETE", functionPath(functionID)+"/schedules/"+url.PathEscape(scheduleID), nil, nil, nil, opts...)
 }
+
+// Async invocation statuses.
+const (
+	FunctionAsyncQueued    = "queued"
+	FunctionAsyncSucceeded = "succeeded"
+	FunctionAsyncFailed    = "failed"
+	FunctionAsyncExpired   = "expired"
+)
+
+// FunctionAsyncInvocation is an event accepted for a later run of a
+// function: queued until it succeeds, fails on every attempt it was allowed,
+// or reaches its maximum age (expired).
+type FunctionAsyncInvocation struct {
+	ID                 string  `json:"id"`
+	FunctionID         string  `json:"function_id"`
+	Status             string  `json:"status"`
+	Attempts           int     `json:"attempts"`
+	MaxRetries         int     `json:"max_retries"`
+	MaxEventAgeSeconds int     `json:"max_event_age_seconds"`
+	LastOutcome        *string `json:"last_outcome"`
+	LastRequestID      *string `json:"last_request_id"`
+	// RFC 3339.
+	CreatedAt     string  `json:"created_at"`
+	NextAttemptAt *string `json:"next_attempt_at"`
+	FinishedAt    *string `json:"finished_at"`
+}
+
+// InvokeAsyncParams are an async invoke's options; nil fields take the
+// defaults (2 retries, 6 hours).
+type InvokeAsyncParams struct {
+	// MaxRetries is how often a failed handler is tried again, 0 to 2.
+	MaxRetries *int
+	// MaxEventAgeSeconds is how long it may wait for a successful run, 60 to 21600.
+	MaxEventAgeSeconds int
+}
+
+func (p *InvokeAsyncParams) values() url.Values {
+	if p == nil {
+		return nil
+	}
+	v := url.Values{}
+	if p.MaxRetries != nil {
+		v.Set("max_retries", strconv.Itoa(*p.MaxRetries))
+	}
+	if p.MaxEventAgeSeconds > 0 {
+		v.Set("max_event_age_seconds", strconv.Itoa(p.MaxEventAgeSeconds))
+	}
+	return v
+}
+
+// InvokeAsync hands a function an event (any JSON value, at most 256 KiB)
+// and returns at once; the function runs it shortly, retrying a failed
+// handler, and a failure is the function.async_invocation_failed webhook
+// event: POST /functions/{function_id}/async-invocations. Scope: write. The
+// client's Idempotency-Key makes a retried call return the same invocation.
+func (s *FunctionsService) InvokeAsync(ctx context.Context, functionID string, event any, params *InvokeAsyncParams, opts ...RequestOption) (*FunctionAsyncInvocation, error) {
+	raw, err := json.Marshal(event)
+	if err != nil {
+		return nil, fmt.Errorf("pantech: encoding the event: %w", err)
+	}
+	var out FunctionAsyncInvocation
+	if err := s.c.Do(ctx, "POST", functionPath(functionID)+"/async-invocations", params.values(), json.RawMessage(raw), &out, opts...); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// GetAsyncInvocation reads one async invocation:
+// GET /functions/{function_id}/async-invocations/{invocation_id}. Scope: read.
+func (s *FunctionsService) GetAsyncInvocation(ctx context.Context, functionID, invocationID string, opts ...RequestOption) (*FunctionAsyncInvocation, error) {
+	var out FunctionAsyncInvocation
+	if err := s.c.Do(ctx, "GET", functionPath(functionID)+"/async-invocations/"+url.PathEscape(invocationID), nil, nil, &out, opts...); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListFunctionAsyncInvocationsParams filters and pages async invocations.
+type ListFunctionAsyncInvocationsParams struct {
+	Limit  int
+	Cursor string
+	// Status is FunctionAsyncQueued, FunctionAsyncSucceeded, FunctionAsyncFailed or FunctionAsyncExpired.
+	Status string
+}
+
+func (p *ListFunctionAsyncInvocationsParams) values() url.Values {
+	if p == nil {
+		return nil
+	}
+	v := url.Values{}
+	if p.Limit > 0 {
+		v.Set("limit", strconv.Itoa(p.Limit))
+	}
+	if p.Cursor != "" {
+		v.Set("cursor", p.Cursor)
+	}
+	if p.Status != "" {
+		v.Set("status", p.Status)
+	}
+	return v
+}
+
+// ListAsyncInvocations lists a function's async invocations, newest first
+// (finished ones are kept 7 days): GET /functions/{function_id}/async-invocations.
+// Scope: read.
+func (s *FunctionsService) ListAsyncInvocations(ctx context.Context, functionID string, params *ListFunctionAsyncInvocationsParams, opts ...RequestOption) (*Page[FunctionAsyncInvocation], error) {
+	var out Page[FunctionAsyncInvocation]
+	if err := s.c.Do(ctx, "GET", functionPath(functionID)+"/async-invocations", params.values(), nil, &out, opts...); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}

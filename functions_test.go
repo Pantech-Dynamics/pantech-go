@@ -170,3 +170,33 @@ func TestFunctionsVersionsKeysAndUpdate(t *testing.T) {
 		t.Fatalf("update %v %s", err, rec.bodies[2])
 	}
 }
+
+const asyncJSON = `{"id":"fna_1","function_id":"fn_1","status":"queued","attempts":0,"max_retries":0,"max_event_age_seconds":600,
+"last_outcome":null,"last_request_id":null,"created_at":"2026-11-29T09:00:00Z","next_attempt_at":"2026-11-29T09:00:00Z","finished_at":null}`
+
+// An async invoke sends the event as the body, the options as the query and
+// an Idempotency-Key; reading and listing follow.
+func TestFunctionsInvokeAsync(t *testing.T) {
+	rec := newRecorder(t, status(202, asyncJSON), ok(asyncJSON), ok(`{"data":[`+asyncJSON+`],"next_cursor":null}`))
+	c := newTestClientAt(t, rec.srv.URL)
+	zero := 0
+	a, err := c.Functions.InvokeAsync(context.Background(), "fn_1", map[string]int{"order": 42}, &InvokeAsyncParams{MaxRetries: &zero, MaxEventAgeSeconds: 600})
+	if err != nil || a.ID != "fna_1" || a.Status != FunctionAsyncQueued || a.MaxEventAgeSeconds != 600 {
+		t.Fatalf("invoke = %+v %v", a, err)
+	}
+	r := rec.request(0)
+	if r.Method != "POST" || r.URL.Path != "/public/v1/functions/fn_1/async-invocations" || r.URL.Query().Get("max_retries") != "0" ||
+		r.URL.Query().Get("max_event_age_seconds") != "600" || r.Header.Get("Idempotency-Key") == "" || rec.bodies[0] != `{"order":42}` {
+		t.Fatalf("sent %s %s?%s body %s", r.Method, r.URL.Path, r.URL.RawQuery, rec.bodies[0])
+	}
+	if got, err := c.Functions.GetAsyncInvocation(context.Background(), "fn_1", "fna_1"); err != nil || got.ID != "fna_1" {
+		t.Fatalf("get = %+v %v", got, err)
+	}
+	if rec.request(1).URL.Path != "/public/v1/functions/fn_1/async-invocations/fna_1" {
+		t.Fatalf("get path %s", rec.request(1).URL.Path)
+	}
+	page, err := c.Functions.ListAsyncInvocations(context.Background(), "fn_1", &ListFunctionAsyncInvocationsParams{Status: FunctionAsyncFailed})
+	if err != nil || len(page.Data) != 1 || page.HasMore() || rec.request(2).URL.Query().Get("status") != "failed" {
+		t.Fatalf("list = %+v %v", page, err)
+	}
+}
