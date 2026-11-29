@@ -7,6 +7,14 @@ publishes a GitHub release with that section as its notes.
 
 ## Unreleased
 
+## v0.10.0 — 2026-11-29
+
+### Added
+
+- Serverless functions, async invoke: `Functions.InvokeAsync` (`POST /functions/{function_id}/async-invocations`,
+  with `InvokeAsyncParams` for retries and maximum age), `Functions.GetAsyncInvocation` and
+  `Functions.ListAsyncInvocations`, with `FunctionAsyncInvocation` and the `FunctionAsync*` statuses.
+
 ## v0.9.0 — 2026-11-29
 
 ### Added

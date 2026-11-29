@@ -8975,6 +8975,292 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+  /public/v1/functions/{function_id}/async-invocations:
+    post:
+      tags:
+        - Functions
+      summary: Invoke a function asynchronously
+      description: |-
+        Accepts the request body as an event and answers `202` at once; the function runs it shortly after. If the handler fails (it throws, crashes or times out), it is tried again after one minute, then after two (`max_retries`, default 2). A call that cannot reach the handler (the function is at its concurrency limit, busy, or not serving yet) waits 30 seconds and tries again without using a retry. An invocation not finished within `max_event_age_seconds` (default 6 hours) expires.
+
+        When an invocation fails on every attempt, or expires, the organization's webhooks subscribed to `function.async_invocation_failed` receive an event naming it, so your own endpoint can act on it. Read an invocation's status at `GET /public/v1/functions/{function_id}/async-invocations/{invocation_id}`; each attempt is also an invocation in the function's logs, under the attempt's `last_request_id`.
+
+        The body is any JSON value up to 256 KiB; an empty body is the event `{}`. Each attempt is billed like any call. Send an `Idempotency-Key`: a retried request with the same key returns the same invocation instead of queuing it again. A function holds at most 10,000 invocations waiting.
+
+        **Scope:** `write`.
+      operationId: invokeFunctionAsync
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 182
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: function_id
+          in: path
+          required: true
+          description: "The function's id."
+          schema:
+            type: string
+        - name: max_retries
+          in: query
+          description: How often a failed handler is tried again, 0 to 2. Default 2.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 2
+        - name: max_event_age_seconds
+          in: query
+          description: How long the invocation may wait for a successful run, 60 to 21600 seconds. Default 21600 (6 hours).
+          schema:
+            type: integer
+            minimum: 60
+            maximum: 21600
+      requestBody:
+        required: false
+        description: The event, any JSON value up to 256 KiB.
+        content:
+          application/json:
+            schema: {}
+      responses:
+        202:
+          description: Accepted; the function runs it shortly.
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+            Location:
+              description: Where to read the invocation.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FunctionAsyncInvocation"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the scope this endpoint needs. Use a key with that scope.
+            `FORBIDDEN`: the member who created the key may not do this in the organization. Invoking needs the `functions:Invoke` permission, which owners, admins and developers have.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off. An owner can turn it on in the console under Organization › AI apps.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `NOT_FOUND`: no function with this id exists in your organization. List your functions to find it.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        409:
+          description: |-
+            `FUNCTION_DELETED`: the function has been deleted.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        413:
+          description: |-
+            `FUNCTION_ASYNC_EVENT_TOO_LARGE`: the event is over 256 KiB. Send a larger payload by direct invoke, or store it and send its address.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        422:
+          description: |-
+            `VALIDATION_FAILED`: a field is invalid. Each entry of `errors` names the `field` and its `code`:
+            `event` `INVALID`: send a JSON value as the body.
+            `max_retries` `OUT_OF_RANGE`: use 0, 1 or 2.
+            `max_event_age_seconds` `OUT_OF_RANGE`: use 60 to 21600.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          description: |-
+            `FUNCTION_ASYNC_BACKLOG_FULL`: the function already has 10,000 invocations waiting. Retry once some have run.
+            `RATE_LIMITED`: too many requests. Wait for `Retry-After` and retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        503:
+          description: |-
+            `FUNCTION_ASYNC_UNAVAILABLE`: async invoke is not available right now. Retry shortly.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+    get:
+      tags:
+        - Functions
+      summary: List a function's async invocations
+      description: |-
+        The function's async invocations, newest first: those waiting, and those finished in the last 7 days. Filter by `status`.
+
+        **Scope:** `read`.
+      operationId: listFunctionAsyncInvocations
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 183
+      parameters:
+        - name: function_id
+          in: path
+          required: true
+          description: "The function's id."
+          schema:
+            type: string
+        - name: status
+          in: query
+          description: Only invocations in this status.
+          schema:
+            type: string
+            enum: [queued, succeeded, failed, expired]
+        - name: limit
+          in: query
+          description: At most this many, 1 to 100. Default 50.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        200:
+          description: One page of async invocations.
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FunctionAsyncInvocationList"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the scope this endpoint needs. Use a key with that scope.
+            `FORBIDDEN`: the member who created the key may not do this in the organization. Reading needs the `functions:Read` permission.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off. An owner can turn it on in the console under Organization › AI apps.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `NOT_FOUND`: no function with this id exists in your organization. List your functions to find it.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        422:
+          description: |-
+            `VALIDATION_FAILED`: a field is invalid. Each entry of `errors` names the `field` and its `code`:
+            `status` `INVALID`: use queued, succeeded, failed or expired.
+            `limit` `OUT_OF_RANGE`: use 1 to 100.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/functions/{function_id}/async-invocations/{invocation_id}:
+    get:
+      tags:
+        - Functions
+      summary: Get an async invocation
+      description: |-
+        One async invocation: its status, how many attempts reached the handler, the last attempt's outcome and request id (whose printed lines are in the function's logs), and when it runs next or finished. Finished invocations are kept for 7 days.
+
+        **Scope:** `read`.
+      operationId: getFunctionAsyncInvocation
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 184
+      parameters:
+        - name: function_id
+          in: path
+          required: true
+          description: "The function's id."
+          schema:
+            type: string
+        - name: invocation_id
+          in: path
+          required: true
+          description: "The invocation's id (fna_…)."
+          schema:
+            type: string
+      responses:
+        200:
+          description: The invocation.
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FunctionAsyncInvocation"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the scope this endpoint needs. Use a key with that scope.
+            `FORBIDDEN`: the member who created the key may not do this in the organization. Reading needs the `functions:Read` permission.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off. An owner can turn it on in the console under Organization › AI apps.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `NOT_FOUND`: no function with this id exists in your organization.
+            `FUNCTION_ASYNC_INVOCATION_NOT_FOUND`: no async invocation with this id is kept for the function. Finished ones are kept for 7 days.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
   /public/v1/functions/{function_id}/metrics:
     get:
       tags:
@@ -33428,6 +33714,55 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/FunctionKey"
+    FunctionAsyncInvocation:
+      type: object
+      description: "An event accepted for a later run of the function."
+      required: [id, function_id, status, attempts, max_retries, max_event_age_seconds, last_outcome, last_request_id, created_at, next_attempt_at, finished_at]
+      properties:
+        id:
+          type: string
+          description: "The invocation's id (fna_…)."
+        function_id:
+          type: string
+        status:
+          type: string
+          enum: [queued, succeeded, failed, expired]
+          description: "`queued` until it succeeds, fails on every attempt it was allowed, or reaches its maximum age."
+        attempts:
+          type: integer
+          description: How many attempts reached the handler.
+        max_retries:
+          type: integer
+        max_event_age_seconds:
+          type: integer
+        last_outcome:
+          type: [string, "null"]
+          enum: [ok, error, timeout, crashed, not_serving, suspended, throttled, busy, failed, function_deleted, null]
+          description: "The last attempt's outcome: the handler's (`ok`, `error`, `timeout`, `crashed`), or why the call did not reach it."
+        last_request_id:
+          type: [string, "null"]
+          description: The last attempt's request id, as in the function's logs.
+        created_at:
+          type: string
+          format: date-time
+        next_attempt_at:
+          type: [string, "null"]
+          format: date-time
+          description: When it is tried next; null once finished.
+        finished_at:
+          type: [string, "null"]
+          format: date-time
+    FunctionAsyncInvocationList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/FunctionAsyncInvocation"
+        next_cursor:
+          type: [string, "null"]
+          description: Pass as `cursor` for the next page; null on the last.
     FunctionSchedule:
       type: object
       description: "A timetable the function is called on."
