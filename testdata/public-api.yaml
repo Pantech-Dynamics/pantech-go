@@ -32996,7 +32996,7 @@ components:
           description: The language runtime and version. Node.js 22 and 24, Python 3.12 to 3.14, Bun 1.3 (JavaScript and TypeScript), Go 1.25, Ruby 3.3, PHP 8.4.
         handler:
           type: string
-          description: "What to call. Node.js, Bun, Ruby and PHP: `file.export` (default `index.handler`; Ruby `handler.handler`). Python: `module.function` (default `main.handler`). Go: `main.Name`, an exported function of package main (default `main.Handler`)."
+          description: "What to call: `file.export` for Node.js, Bun, Ruby and PHP (default `index.handler`, Ruby `handler.handler`), `module.function` for Python (default `main.handler`), or `main.Name` for Go, an exported function of package main (default `main.Handler`)."
         memory_mib:
           type: integer
           enum: [128, 256, 512, 1024, 2048]
@@ -33032,7 +33032,7 @@ components:
           description: The language runtime and version. Node.js 22 and 24, Python 3.12 to 3.14, Bun 1.3 (JavaScript and TypeScript), Go 1.25, Ruby 3.3, PHP 8.4.
         handler:
           type: string
-          description: "What to call. Node.js, Bun, Ruby and PHP: `file.export` (default `index.handler`; Ruby `handler.handler`). Python: `module.function` (default `main.handler`). Go: `main.Name`, an exported function of package main (default `main.Handler`)."
+          description: "What to call: `file.export` for Node.js, Bun, Ruby and PHP (default `index.handler`, Ruby `handler.handler`), `module.function` for Python (default `main.handler`), or `main.Name` for Go, an exported function of package main (default `main.Handler`)."
         memory_mib:
           type: integer
           enum: [128, 256, 512, 1024, 2048]
