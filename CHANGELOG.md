@@ -7,6 +7,11 @@ publishes a GitHub release with that section as its notes.
 
 ## Unreleased
 
+### Added
+
+- Dynamic IP kill switch and schedule pause: `FallbackPolicy` (`"static"` or
+  `"block"`) and `Paused` on `DynamicIP` and `PutDynamicIPRequest`.
+
 ## v0.14.0 — 2026-12-06
 
 ### Added
