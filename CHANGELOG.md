@@ -7,6 +7,16 @@ publishes a GitHub release with that section as its notes.
 
 ## Unreleased
 
+## v0.9.0 — 2026-11-29
+
+### Added
+
+- Serverless function runtimes: `FunctionRuntimeNodeJS24`, `FunctionRuntimePython312`,
+  `FunctionRuntimePython314`, `FunctionRuntimeBun13` (TypeScript and JavaScript),
+  `FunctionRuntimeGo125`, `FunctionRuntimeRuby33` and `FunctionRuntimePHP84`, and
+  `FunctionRuntimes` listing all nine. Go handlers are `main.Name`, an exported
+  `func(ctx context.Context, event json.RawMessage) (any, error)`.
+
 ## v0.8.0 — 2026-11-29
 
 ### Added

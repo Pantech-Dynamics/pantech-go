@@ -10,11 +10,29 @@ import (
 	"strconv"
 )
 
-// Function runtimes.
+// Function runtimes: a language and its version. The handler names what is
+// called: "file.export" for Node.js, Bun, Ruby and PHP (index.handler,
+// handler.handler for Ruby), "module.function" for Python (main.handler), and
+// "main.Name" for Go, an exported func(ctx context.Context, event
+// json.RawMessage) (any, error) of package main (main.Handler).
 const (
 	FunctionRuntimeNodeJS22  = "nodejs22"
+	FunctionRuntimeNodeJS24  = "nodejs24"
+	FunctionRuntimePython312 = "python3.12"
 	FunctionRuntimePython313 = "python3.13"
+	FunctionRuntimePython314 = "python3.14"
+	FunctionRuntimeBun13     = "bun1.3"
+	FunctionRuntimeGo125     = "go1.25"
+	FunctionRuntimeRuby33    = "ruby3.3"
+	FunctionRuntimePHP84     = "php8.4"
 )
+
+// FunctionRuntimes lists every runtime, oldest version of each language first.
+var FunctionRuntimes = []string{
+	FunctionRuntimeNodeJS22, FunctionRuntimeNodeJS24,
+	FunctionRuntimePython312, FunctionRuntimePython313, FunctionRuntimePython314,
+	FunctionRuntimeBun13, FunctionRuntimeGo125, FunctionRuntimeRuby33, FunctionRuntimePHP84,
+}
 
 // Who may call a function's URL.
 const (
