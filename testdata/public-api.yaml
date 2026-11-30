@@ -8994,7 +8994,7 @@ paths:
       security:
         - apiKey: []
       x-scope: read
-      x-order: 185
+      x-order: 190
       responses:
         200:
           description: The secrets, by name.
@@ -9044,7 +9044,7 @@ paths:
       security:
         - apiKey: []
       x-scope: write
-      x-order: 186
+      x-order: 191
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -9126,7 +9126,7 @@ paths:
         - apiKey: []
       x-scope: write
       x-destructive: true
-      x-order: 187
+      x-order: 192
       parameters:
         - name: name
           in: path
@@ -9191,7 +9191,7 @@ paths:
       security:
         - apiKey: []
       x-scope: write
-      x-order: 182
+      x-order: 187
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - name: function_id
@@ -9317,7 +9317,7 @@ paths:
       security:
         - apiKey: []
       x-scope: read
-      x-order: 183
+      x-order: 188
       parameters:
         - name: function_id
           in: path
@@ -9403,7 +9403,7 @@ paths:
       security:
         - apiKey: []
       x-scope: read
-      x-order: 184
+      x-order: 189
       parameters:
         - name: function_id
           in: path
