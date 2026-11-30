@@ -200,3 +200,39 @@ func TestFunctionsInvokeAsync(t *testing.T) {
 		t.Fatalf("list = %+v %v", page, err)
 	}
 }
+
+func TestFunctionsDeploySettingsReusesTheCode(t *testing.T) {
+	rec := newRecorder(t, status(202, deploymentJSON))
+	c := newTestClientAt(t, rec.srv.URL)
+	_, err := c.Functions.DeploySettings(context.Background(), "fn_1", FunctionSettings{Runtime: FunctionRuntimeNodeJS22, MemoryMiB: 512,
+		Environment: []FunctionEnvironmentVariable{{Name: "TOKEN", Secret: true, Keep: true}, {Name: "MODE", Value: "live"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"runtime":"nodejs22","memory_mib":512,"environment":[{"name":"TOKEN","value":"","secret":true,"keep":true},{"name":"MODE","value":"live","secret":false}],"reuse_code":true}`
+	if rec.request(0).URL.Path != "/public/v1/functions/fn_1/deploy" || rec.bodies[0] != want {
+		t.Fatalf("body\n %s\nwant\n %s", rec.bodies[0], want)
+	}
+}
+
+func TestFunctionsSecrets(t *testing.T) {
+	list := `{"data":[{"name":"STRIPE_KEY","digest":"ab","updated_at":"2026-11-30T09:00:00Z"}]}`
+	rec := newRecorder(t, ok(list), ok(list), status(204, ""))
+	c := newTestClientAt(t, rec.srv.URL)
+	got, err := c.Functions.ListSecrets(context.Background())
+	if err != nil || len(got) != 1 || got[0].Name != "STRIPE_KEY" || got[0].Digest != "ab" {
+		t.Fatalf("list = %+v %v", got, err)
+	}
+	if _, err := c.Functions.SetSecrets(context.Background(), []FunctionSecretValue{{Name: "STRIPE_KEY", Value: "sk_live"}}); err != nil {
+		t.Fatal(err)
+	}
+	r := rec.request(1)
+	if r.Method != "PUT" || r.URL.Path != "/public/v1/function-secrets" || r.Header.Get("Idempotency-Key") == "" ||
+		rec.bodies[1] != `{"secrets":[{"name":"STRIPE_KEY","value":"sk_live"}]}` {
+		t.Fatalf("set sent %s %s %s", r.Method, r.URL.Path, rec.bodies[1])
+	}
+	if err := c.Functions.DeleteSecret(context.Background(), "STRIPE_KEY"); err != nil || rec.request(2).Method != "DELETE" ||
+		rec.request(2).URL.Path != "/public/v1/function-secrets/STRIPE_KEY" {
+		t.Fatalf("delete %v", err)
+	}
+}

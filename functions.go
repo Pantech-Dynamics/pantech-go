@@ -66,8 +66,12 @@ type Function struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	ZoneID string `json:"zone_id"`
-	// Where it answers: `https://<random>.fn.pantechdynamics.com`.
+	// Where it answers: `https://<name>-<project code>.fn.pantechdynamics.com`,
+	// or DefaultURL when the name is too long for a readable one.
 	URL string `json:"url"`
+	// The function's other address, `https://<random>.fn.pantechdynamics.com`,
+	// which keeps working.
+	DefaultURL string `json:"default_url"`
 	// FunctionAuthKey or FunctionAuthPublic.
 	Auth string `json:"auth"`
 	// The most requests it serves at once.
@@ -108,6 +112,10 @@ type FunctionEnvironmentVariable struct {
 	Name   string `json:"name"`
 	Value  string `json:"value"`
 	Secret bool   `json:"secret"`
+	// Keep, on a deploy, keeps this secret's value from the serving version
+	// instead of sending it again: set Secret and leave Value empty. Never
+	// returned.
+	Keep bool `json:"keep,omitempty"`
 }
 
 // FunctionSettings is a deploy's runtime and settings.
@@ -404,6 +412,22 @@ func (s *FunctionsService) Deploy(ctx context.Context, functionID string, req De
 	return &out, nil
 }
 
+// DeploySettings builds a new version that runs the serving version's code
+// with new settings, such as environment variables or memory:
+// POST /functions/{function_id}/deploy with reuse_code. Keep a secret
+// without sending it again with Keep. Scope: write.
+func (s *FunctionsService) DeploySettings(ctx context.Context, functionID string, settings FunctionSettings, opts ...RequestOption) (*FunctionDeployment, error) {
+	body := struct {
+		FunctionSettings
+		ReuseCode bool `json:"reuse_code"`
+	}{settings, true}
+	var out FunctionDeployment
+	if err := s.c.Do(ctx, "POST", functionPath(functionID)+"/deploy", nil, &body, &out, opts...); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // DeployZip builds a new version from a zip of a folder (at most 25 MiB,
 // 250 MiB unpacked): POST /functions/{function_id}/deploy as multipart.
 // With a package.json or requirements.txt the dependencies are installed at
@@ -688,4 +712,58 @@ func (s *FunctionsService) ListAsyncInvocations(ctx context.Context, functionID 
 		return nil, err
 	}
 	return &out, nil
+}
+
+// FunctionSecret is a project secret, shown by name with a digest of its
+// value: the value itself is never returned.
+type FunctionSecret struct {
+	Name string `json:"name"`
+	// The value's SHA-256 in hex; it changes when the value does.
+	Digest    string `json:"digest"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+// FunctionSecretValue is a secret to set.
+type FunctionSecretValue struct {
+	// Letters, digits and underscores, not starting with a digit or PANTECH_.
+	Name string `json:"name"`
+	// At most 4 KiB.
+	Value string `json:"value"`
+}
+
+// ListSecrets lists the organization's function secrets, by name:
+// GET /function-secrets. Every function gets them as environment variables.
+// Scope: read.
+func (s *FunctionsService) ListSecrets(ctx context.Context, opts ...RequestOption) ([]FunctionSecret, error) {
+	var out struct {
+		Data []FunctionSecret `json:"data"`
+	}
+	if err := s.c.Do(ctx, "GET", "/function-secrets", nil, nil, &out, opts...); err != nil {
+		return nil, err
+	}
+	return out.Data, nil
+}
+
+// SetSecrets adds or replaces the secrets sent, all or none:
+// PUT /function-secrets. Every function gets them within about a minute,
+// without a deploy; a function's own variable of the same name wins. At most
+// 100 secrets, 4 KiB each and 32 KiB in all. It returns every secret.
+// Scope: write.
+func (s *FunctionsService) SetSecrets(ctx context.Context, secrets []FunctionSecretValue, opts ...RequestOption) ([]FunctionSecret, error) {
+	body := struct {
+		Secrets []FunctionSecretValue `json:"secrets"`
+	}{secrets}
+	var out struct {
+		Data []FunctionSecret `json:"data"`
+	}
+	if err := s.c.Do(ctx, "PUT", "/function-secrets", nil, &body, &out, opts...); err != nil {
+		return nil, err
+	}
+	return out.Data, nil
+}
+
+// DeleteSecret removes one secret; functions stop getting it within about a
+// minute: DELETE /function-secrets/{name}. Scope: write (destructive).
+func (s *FunctionsService) DeleteSecret(ctx context.Context, name string, opts ...RequestOption) error {
+	return s.c.Do(ctx, "DELETE", "/function-secrets/"+url.PathEscape(name), nil, nil, nil, opts...)
 }
