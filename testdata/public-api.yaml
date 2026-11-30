@@ -9120,7 +9120,7 @@ paths:
       description: |-
         Removes one secret. Functions stop getting it within about a minute, without a deploy.
 
-        **Scope:** `write`.
+        **Scope:** `write` (an AI app's key also needs `delete`).
       operationId: deleteFunctionSecret
       security:
         - apiKey: []
