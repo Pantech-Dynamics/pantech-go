@@ -8317,6 +8317,8 @@ paths:
 
         Environment variables marked `secret` are stored encrypted and never returned: reading a version shows their names only.
 
+        To change only settings, such as environment variables or memory, send `reuse_code: true` and no `source`: the new version runs the serving version's code. To keep a secret without sending its value again, send it with `secret` true, `keep` true and an empty `value`. Project secrets (`/function-secrets`) reach every function without a deploy.
+
         **Idempotency:** a retry with the same `Idempotency-Key` returns the version the first attempt created.
 
         **Scope:** `write`.
@@ -8397,6 +8399,7 @@ paths:
         409:
           description: |-
             `FUNCTION_DELETED`: the function has been deleted.
+            `FUNCTION_NOTHING_TO_REUSE`: `reuse_code` or `keep` needs a version that is serving. Deploy code first.
             `IDEMPOTENCY_CONFLICT`: this `Idempotency-Key` was already used for a different request. Use a new key.
             `ACCOUNT_SUSPENDED`: the account has an overdue invoice. Pay it under Billing in the console, then try again.
             `ACCOUNT_NOT_ACTIVE`: billing setup is not finished. Finish it under Billing in the console, then try again.
@@ -8419,6 +8422,9 @@ paths:
             `memory_mib` `INVALID`: use 128, 256, 512, 1024 or 2048.
             `timeout_seconds` `INVALID`: use 1 to 900.
             `environment` `INVALID`: names are letters, digits and underscores, not starting `PANTECH_`, with at most 4 KiB in all.
+            `environment` `INVALID_KEEP`: only a secret can be kept, sent with an empty `value`, and the serving version must have it.
+            `environment` `DUPLICATE`: each variable may be set once.
+            `reuse_code` `NOT_ALLOWED`: leave out `source` and the `code` part when reusing the serving code.
             `source` `INVALID_FUNCTION_SOURCE`: a file name with no folders, and content of at most 256 KiB.
             `code` `FUNCTION_CODE_REQUIRED`: send a zip as the `code` part, or a single file as `source`.
             `FUNCTION_CODE_INVALID`: the zip is not a zip of plain files and folders.
@@ -8971,6 +8977,199 @@ paths:
           description: |-
             `FUNCTION_LOGS_UNAVAILABLE`: logs cannot be read right now. Retry shortly.
             `QUOTA_UNAVAILABLE`: the request quota could not be checked. Retry shortly.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/function-secrets:
+    get:
+      tags:
+        - Functions
+      summary: List function secrets
+      description: |-
+        The organization's function secrets: environment variables given to every function, by name, with a digest of each value (it changes when the value does) and when it last changed. Values are never returned.
+
+        **Scope:** `read`.
+      operationId: listFunctionSecrets
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 185
+      responses:
+        200:
+          description: The secrets, by name.
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FunctionSecretList"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the scope this endpoint needs. Use a key with that scope.
+            `FORBIDDEN`: the member who created the key may not do this in the organization. This needs the `functions:Read` permission.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off. An owner can turn it on in the console under Organization › AI apps.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+    put:
+      tags:
+        - Functions
+      summary: Set function secrets
+      description: |-
+        Adds or replaces the secrets sent, all or none; secrets not sent stay as they are. Every function of the organization gets them as environment variables, without a deploy: running copies restart with the new values within about a minute. A function's own variable of the same name wins over a secret.
+
+        Names are letters, digits and underscores, not starting with a digit or `PANTECH_` (those are the built-in variables). Each value is at most 4 KiB; the organization has at most 100 secrets, 32 KiB in all. Values are stored encrypted and never shown again.
+
+        **Scope:** `write`.
+      operationId: setFunctionSecrets
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 186
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetFunctionSecretsRequest"
+      responses:
+        200:
+          description: All the secrets, after the change.
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FunctionSecretList"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the scope this endpoint needs. Use a key with that scope.
+            `FORBIDDEN`: the member who created the key may not do this in the organization. This needs the `functions:ManageSecrets` permission.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off. An owner can turn it on in the console under Organization › AI apps.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        422:
+          description: |-
+            `VALIDATION_FAILED`: a field is invalid. Each entry of `errors` names the `field` and its `code`:
+            `secrets` `REQUIRED`: send at least one secret, each with a value.
+            `secrets` `INVALID`: names are letters, digits and underscores, not starting with a digit or `PANTECH_`, and values at most 4 KiB.
+            `secrets` `DUPLICATE`: a name is sent twice.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        409:
+          description: |-
+            `FUNCTION_SECRETS_LIMIT_REACHED`: the organization would have more than 100 secrets, or over 32 KiB in all. Delete some first.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        503:
+          description: |-
+            `FUNCTION_SECRETS_UNAVAILABLE`: function secrets are not available right now. Retry shortly.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/function-secrets/{name}:
+    delete:
+      tags:
+        - Functions
+      summary: Delete a function secret
+      description: |-
+        Removes one secret. Functions stop getting it within about a minute, without a deploy.
+
+        **Scope:** `write`.
+      operationId: deleteFunctionSecret
+      security:
+        - apiKey: []
+      x-scope: write
+      x-destructive: true
+      x-order: 187
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: The secret's name.
+          schema:
+            type: string
+            example: STRIPE_SECRET_KEY
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        204:
+          description: Deleted.
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the scope this endpoint needs. Use a key with that scope.
+            `FORBIDDEN`: the member who created the key may not do this in the organization. This needs the `functions:DeleteSecret` permission.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off. An owner can turn it on in the console under Organization › AI apps.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `FUNCTION_SECRET_NOT_FOUND`: the organization has no secret with this name.
           content:
             "application/problem+json":
               schema:
@@ -33273,8 +33472,8 @@ components:
           description: "The zip: at most 25 MiB zipped and 250 MiB unpacked, files and folders only."
     DeployFunctionRequest:
       type: object
-      description: "A deploy of one inline file."
-      required: [runtime, source]
+      description: "A deploy of one inline file, or of new settings for the serving code (`reuse_code`)."
+      required: [runtime]
       properties:
         runtime:
           type: string
@@ -33296,11 +33495,14 @@ components:
           type: array
           description: "Environment variables, at most 4 KiB in all."
           items:
-            $ref: "#/components/schemas/FunctionEnvironmentVariable"
+            $ref: "#/components/schemas/FunctionEnvironmentVariableInput"
+        reuse_code:
+          type: boolean
+          description: "Deploy the serving version's code again with these settings, such as new environment variables or memory, and leave out `source`."
         source:
           type: object
           required: [filename, content]
-          description: The single source file.
+          description: "The single source file. Required unless `reuse_code` is true."
           properties:
             filename:
               type: string
@@ -33332,11 +33534,11 @@ components:
           type: array
           description: "Environment variables, at most 4 KiB in all."
           items:
-            $ref: "#/components/schemas/FunctionEnvironmentVariable"
+            $ref: "#/components/schemas/FunctionEnvironmentVariableInput"
     Function:
       type: object
       description: "A function: code that runs on each request to its URL."
-      required: [id, name, zone_id, url, auth, max_concurrency, latest_version, active_version, state, created_at]
+      required: [id, name, zone_id, url, default_url, auth, max_concurrency, latest_version, active_version, state, created_at]
       properties:
         id:
           type: string
@@ -33349,7 +33551,10 @@ components:
           description: The zone it runs in.
         url:
           type: string
-          description: "Where it answers: `https://<random>.fn.pantechdynamics.com`."
+          description: "Where it answers: the readable `https://<name>-<project code>.fn.pantechdynamics.com`, where the project code is the same for every function of the organization in the zone. A name over 54 characters leaves no room, and `url` is then `default_url`."
+        default_url:
+          type: string
+          description: "Its random address, `https://<random>.fn.pantechdynamics.com`, which always answers too."
         auth:
           type: string
           enum: [key, public]
@@ -33397,6 +33602,23 @@ components:
         secret:
           type: boolean
           description: "Stored encrypted and never returned."
+    FunctionEnvironmentVariableInput:
+      type: object
+      description: "An environment variable sent with a deploy."
+      required: [name, value]
+      properties:
+        name:
+          type: string
+          description: "Letters, digits and underscores, not starting with a digit or `PANTECH_`."
+        value:
+          type: string
+          description: "The value. Empty for a kept secret."
+        secret:
+          type: boolean
+          description: "Stored encrypted and never returned."
+        keep:
+          type: boolean
+          description: "Keep this secret's value from the serving version instead of sending it again: send `secret` true and an empty `value`."
     Bucket:
       type: object
       description: "A bucket."
@@ -33714,6 +33936,47 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/FunctionKey"
+    FunctionSecret:
+      type: object
+      description: "A function secret: never its value."
+      required: [name, digest, updated_at]
+      properties:
+        name:
+          type: string
+        digest:
+          type: string
+          description: The value's SHA-256, in hex. It changes when the value does.
+        updated_at:
+          type: string
+          format: date-time
+    FunctionSecretList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/FunctionSecret"
+    SetFunctionSecretsRequest:
+      type: object
+      additionalProperties: false
+      required: [secrets]
+      properties:
+        secrets:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, value]
+            properties:
+              name:
+                type: string
+                example: STRIPE_SECRET_KEY
+              value:
+                type: string
+                maxLength: 4096
     FunctionAsyncInvocation:
       type: object
       description: "An event accepted for a later run of the function."

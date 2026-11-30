@@ -7,6 +7,17 @@ publishes a GitHub release with that section as its notes.
 
 ## Unreleased
 
+## v0.11.0 — 2026-11-30
+
+### Added
+
+- Function secrets shared by every function of the organization: `Functions.ListSecrets`, `Functions.SetSecrets` and
+  `Functions.DeleteSecret` (`/function-secrets`), with `FunctionSecret` and `FunctionSecretValue`. Values are never
+  returned; functions get changes within about a minute, without a deploy.
+- `Functions.DeploySettings`: a new version that runs the serving code with new settings (`reuse_code`).
+- `FunctionEnvironmentVariable.Keep`: keep a secret's value from the serving version on a deploy.
+- `Function.DefaultURL`. `Function.URL` is now the readable `https://<name>-<project code>.fn.pantechdynamics.com`.
+
 ## v0.10.0 — 2026-11-29
 
 ### Added
