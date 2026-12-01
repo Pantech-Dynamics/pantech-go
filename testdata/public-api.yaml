@@ -41140,7 +41140,7 @@ components:
             - "null"
     MigrationProposal:
       type: object
-      description: An AI migration proposal (docs ADR 0207). It only proposes; apply it to change the migration.
+      description: An AI migration proposal. It only proposes; apply it to change the migration.
       required: [id, migration_id, status, failure_code, model, safety_level, rounds, input_tokens, output_tokens, proposal, created_at, completed_at, applied_at]
       properties:
         id:
