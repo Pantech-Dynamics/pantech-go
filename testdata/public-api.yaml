@@ -21722,7 +21722,8 @@ paths:
           description: |-
             `AGENT_ALREADY_SET_UP`: the instance's agent is already set up. Start a session instead.
             `AGENT_SETUP_NEEDS_RUNNING_INSTANCE`: the instance is not running, or another change that restarts it is in progress. Start it, or wait for its current operation to finish, then retry.
-            `AGENT_NOT_SUPPORTED_FOR_IMAGE`: the agent runs on Ubuntu 24.04 and 26.04 only (images with `agent_supported: true`). The instance is not restarted.
+            `AGENT_NOT_SUPPORTED_FOR_IMAGE`: the agent runs on Ubuntu 24.04 and 26.04, Debian 12, Rocky Linux 9 and Windows Server only. The instance is not restarted.
+            `AGENT_SETUP_NOT_ON_THIS_IMAGE`: this Windows Server instance was created before the agent could be set up automatically. Run the one-line PowerShell command from the instance's Agent tab instead. The instance is not restarted.
             `ACCOUNT_SUSPENDED`: the organization was suspended for non-payment. Pay the outstanding invoice in the console, then retry.
             `IDEMPOTENCY_CONFLICT`: this `Idempotency-Key` was used for a different request. Use a new key.
           content:
@@ -21823,6 +21824,8 @@ paths:
             `AGENT_HOST_NOT_ENROLLED`: the instance's agent has not connected. An instance created with
             `agent_enabled` installs it within a few minutes of starting, so try again shortly; otherwise set it up
             in the console.
+            `AGENT_SESSIONS_NOT_ON_WINDOWS`: the instance runs the Pantech agent for Windows, which carries the
+            dynamic IP only; agent sessions need a Linux instance.
             `INSTANCE_NOT_LIVE`: the instance is being deleted or failed to create.
             `IDEMPOTENCY_CONFLICT`: this `Idempotency-Key` was used for a different request.
             `ACCOUNT_SUSPENDED`: the account is suspended for an unpaid balance.
@@ -43296,7 +43299,10 @@ components:
           description: What the action is on; empty for an account-wide action such as `billing:BuyCredit`.
         read:
           type: boolean
-          description: The action only reads. A `read` key may call it, and the `read` member baseline grants it (except `iam:Read`).
+          description: The action only reads. A `read` key may call it, and the `read` member baseline grants it (except `iam:Read` and the managers-only actions).
+        managers_only:
+          type: boolean
+          description: Only owners and admins may hold the action (`members:ReadSignIns`). A policy can deny it to an admin but never grant it to a member.
     IamActionList:
       type: object
       required:
