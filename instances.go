@@ -52,6 +52,21 @@ func (s *InstancesService) Get(ctx context.Context, instanceID string, opts ...R
 	return &out, nil
 }
 
+// GetAccess gets who connected to the instance's SSH (port 22) and RDP (port
+// 3389) ports over the last seven days: GET /instances/{instance_id}/access.
+// One source per address and port, the most frequent first, at most 200,
+// recorded from connection metadata on the host (addresses, ports and counts,
+// never what a connection carried). Available is false where these records
+// are not collected; Sources is empty until the first hour is reported.
+// Scope: read.
+func (s *InstancesService) GetAccess(ctx context.Context, instanceID string, opts ...RequestOption) (*InstanceAccess, error) {
+	var out InstanceAccess
+	if err := s.c.Do(ctx, "GET", "/instances/"+url.PathEscape(instanceID)+"/access", nil, nil, &out, opts...); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // Delete deletes an instance: DELETE /instances/{instance_id}.
 // Scope: write.
 func (s *InstancesService) Delete(ctx context.Context, instanceID string, opts ...RequestOption) (*Accepted, error) {

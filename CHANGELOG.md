@@ -7,6 +7,34 @@ publishes a GitHub release with that section as its notes.
 
 ## Unreleased
 
+## v0.12.0 — 2026-12-01
+
+### Added
+
+- AI migration proposals: `Migrate.CreateProposal`, `ListProposals`, `GetProposal`, `ApplyProposal`
+  (`/migrations/{migration_id}/proposals`) and `Migrate.WaitForProposal`, which polls until the proposal is no longer
+  running and returns a `*MigrationProposalError` when it failed. Types `MigrationProposal`, `MigrationProposalPlan`,
+  `MigrationProposalItem` and the `MigrationProposal*` statuses and actions.
+- Migration review: `Migration.RiskLevel`, `RiskReasons` (`MigrationRiskReason`) and `ReviewStatus`, with the
+  `MigrationRisk*` and `MigrationReview*` constants.
+- `MigrationEstimate.SourceListPriced`, `SourceListMonthlyMinor`, `SourceListServers` and `SourceListUnpriced`: the
+  planned servers at their provider's public list price.
+- `CloudInstance.Usage` (`CloudInstanceUsage`: CPU average and p95, network and disk bytes per day, window, source)
+  and `CloudScan.SecurityFindings` (`CloudSecurityFindings`).
+- `Instances.GetAccess` (`GET /instances/{instance_id}/access`): SSH and RDP sources of the last seven days, as
+  `InstanceAccess`.
+- FOCUS billing export: `Billing.GetFocusExport` (parsed rows, `FocusExport`) and `Billing.GetFocusExportCSV` (the raw
+  CSV) for `GET /billing/focus`.
+- Problem codes `CodeMigrationReviewRequired`, `CodeMigrationReviewRejected`, `CodeMigratePlannerUnavailable`,
+  `CodeMigrationProposalHeld`, `CodeMigrationProposalRunning`, `CodeMigrationProposalNotApplicable`,
+  `CodeMigrationProposalStale`, `CodeMigrationProposalNotFound`, `CodeMigrationNotFound`, `CodeMigrateUnavailable`,
+  `CodeInvalidMonth`, `CodeInvalidFormat` and `CodeBillingUnavailable`.
+- `examples/migrate-from-aws` prints the list price and review status, and `-propose` prints an AI proposal.
+
+### Changed
+
+- `testdata/public-api.yaml` follows the current public API spec.
+
 ## v0.11.0 — 2026-11-30
 
 ### Added

@@ -101,3 +101,33 @@ func (s *BillingService) GetUsageByResource(ctx context.Context, params *UsageBy
 	}
 	return &out, nil
 }
+
+// GetFocusExport gets a calendar month's billed charges as FinOps FOCUS 1.2
+// rows, parsed: GET /billing/focus?format=json. month is YYYY-MM in UTC, not
+// in the future (400 INVALID_MONTH otherwise). Each row is keyed by FOCUS
+// column, a column that does not apply is left out, and every value is a
+// string; amounts are decimals in the major unit of your billing currency.
+// The current month holds what has been billed so far.
+// Scope: read.
+func (s *BillingService) GetFocusExport(ctx context.Context, month string, opts ...RequestOption) (*FocusExport, error) {
+	var out FocusExport
+	q := url.Values{"month": {month}, "format": {"json"}}
+	if err := s.c.Do(ctx, "GET", "/billing/focus", q, nil, &out, opts...); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// GetFocusExportCSV downloads the same month as FOCUS CSV, ready to load into
+// any FOCUS-aware cost tool: GET /billing/focus. The header row is the FOCUS
+// columns in specification order, and a column that does not apply is an
+// empty field.
+// Scope: read.
+func (s *BillingService) GetFocusExportCSV(ctx context.Context, month string, opts ...RequestOption) ([]byte, error) {
+	var out []byte
+	q := url.Values{"month": {month}, "format": {"csv"}}
+	if err := s.c.Do(ctx, "GET", "/billing/focus", q, nil, &out, append([]RequestOption{WithRequestHeader("Accept", "text/csv")}, opts...)...); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

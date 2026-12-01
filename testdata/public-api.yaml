@@ -518,6 +518,95 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+  /public/v1/billing/focus:
+    get:
+      tags:
+        - Billing
+      summary: Export billed costs as FOCUS
+      description: |-
+        Your organization's billed charges for one calendar month as [FinOps FOCUS 1.2](https://focus.finops.org) rows, ready to load into any FOCUS-aware cost tool.
+
+        A month holds every invoice whose billing period starts in it, plus purchases paid from credit (such as domain registrations) and refunds made in it. Each invoice line is one row; credits are `ChargeCategory` `Credit`, adjustments `Adjustment`, and each invoice's VAT is one `Tax` row. Refunds are `ChargeClass` `Correction`. Amounts are exactly what was billed, in your billing currency, as decimals in the major unit (`12.50`). `ProviderName`, `PublisherName` and `InvoiceIssuerName` are `Pantech`. The current month holds what has been billed so far, so it is usually empty until its invoice is issued.
+
+        CSV by default: the header row is the FOCUS columns in specification order, and a column that does not apply is an empty field. With `format=json` (or `Accept: application/json`), the same rows as objects keyed by column, with empty columns left out.
+
+        **Scope:** `read`.
+      operationId: getFocusExport
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 501
+      parameters:
+        - name: month
+          in: query
+          required: true
+          description: "The calendar month, `YYYY-MM`, in UTC. Not in the future."
+          schema:
+            type: string
+            pattern: "^[0-9]{4}-[0-9]{2}$"
+            example: "2026-11"
+        - name: format
+          in: query
+          required: false
+          description: "`csv` (the default) or `json`."
+          schema:
+            type: string
+            enum: [json, csv]
+            default: csv
+      responses:
+        200:
+          description: The month's FOCUS rows.
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            Content-Disposition:
+              description: '`attachment; filename="pantech-focus-2026-11.csv"` (`.json` for JSON).'
+              schema:
+                type: string
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FocusExport"
+            text/csv:
+              schema:
+                type: string
+                format: binary
+        400:
+          description: |-
+            `INVALID_MONTH`: `month` is missing, not `YYYY-MM`, or in the future.
+            `INVALID_FORMAT`: `format` is not `csv` or `json`.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+            `BILLING_UNAVAILABLE`: billing is not answering right now. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
   /public/v1/database-engines:
     get:
       tags:
@@ -11021,6 +11110,66 @@ paths:
           description: |-
             `VALIDATION_FAILED`: a field is invalid. Each entry of `errors` names the `field` and its `code`:
             `interval` `INVALID_METRIC_INTERVAL`: use `1h`, `24h`, `7d` or `30d`.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          $ref: "#/components/responses/QuotaUnavailable"
+  /public/v1/instances/{instance_id}/access:
+    get:
+      tags:
+        - Instances
+      summary: Get instance access sources
+      description: |-
+        Who connected to the instance's SSH (port 22) and RDP (port 3389) ports over the last seven days, one row per source address and port, the most frequent first (at most 200). Recorded from connection metadata on the host — addresses, ports and counts, never what a connection carried. `available` is false where these records are not collected; `sources` is empty until the first hour is reported. `country` and `network` are null until location data is available.
+
+        **Scope:** `read`.
+      operationId: getInstanceAccess
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 24
+      parameters:
+        - name: instance_id
+          in: path
+          required: true
+          description: "The resource's id."
+          schema:
+            type: string
+      responses:
+        200:
+          description: The access sources.
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceAccess"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          description: |-
+            `RESOURCE_NOT_FOUND`: no instance with this id in your organization, or the id is not a instance id (`vm_…`). Check the id.
           content:
             "application/problem+json":
               schema:
@@ -23767,7 +23916,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         409:
-          description: "`COPY_ACCESS_NOT_READY`: grant and verify copy access to this bucket first. `BUCKET_IMPORT_IN_PROGRESS`: the bucket is already being copied. `BUCKET_NAME_TAKEN`: a bucket with that name exists. `CLOUD_CONNECTION_NOT_CONNECTED`, `CLOUD_CONNECTION_VERIFYING` or `IDEMPOTENCY_CONFLICT`."
+          description: "`COPY_ACCESS_NOT_READY`: grant and verify copy access to this bucket first. `BUCKET_IMPORT_IN_PROGRESS`: the bucket is already being copied. `BUCKET_NAME_TAKEN`: a bucket with that name exists. `CLOUD_CONNECTION_NOT_CONNECTED`, `CLOUD_CONNECTION_VERIFYING` or `IDEMPOTENCY_CONFLICT`. `MIGRATION_REVIEW_REQUIRED` or `MIGRATION_REVIEW_REJECTED`: the plan (`migration_id`, or the connection's latest plan when none is named) is being reviewed by Pantech, or was not approved."
           content:
             "application/problem+json":
               schema:
@@ -24269,6 +24418,293 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+  /public/v1/migrations/{migration_id}/proposals:
+    post:
+      tags:
+        - Migrate
+      summary: Ask for an AI migration proposal
+      description: |-
+        Asks Pantech's migration planner to propose, item by item, which servers, databases and volumes to move, onto which Pantech plan, in which wave, and which to leave behind, with a plain-language safety summary, risks and questions to answer. The planner reads only sizes, instance types, regions, prices and Pantech's safety verdict; nothing is changed until the proposal is applied. It works in the background (at most about 90 seconds): the proposal comes back `running`; read it until it is `proposed`, `held` (the migration needs a review by Pantech first; it cannot be applied) or `failed`. Savings are Pantech's own arithmetic from list and plan prices, in USD minor units. One proposal runs at a time per migration, and a migration keeps at most 20. Owners and admins only.
+
+        **Idempotency:** a repeated `Idempotency-Key` returns the proposal it started.
+
+        **Scope:** `write`.
+      operationId: createMigrationProposal
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 493
+      parameters:
+        - name: migration_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        202:
+          description: The proposal, running.
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MigrationProposal"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          description: "`MIGRATION_NOT_FOUND`: no migration with this id exists in your organization."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        409:
+          description: "`MIGRATION_PROPOSAL_RUNNING`: a proposal for this migration is still being made. `IDEMPOTENCY_CONFLICT`: this key was used for another migration."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `MIGRATE_UNAVAILABLE`: Pantech Migrate is not available on this deployment yet. Try again later.
+            `MIGRATE_PLANNER_UNAVAILABLE`: the migration planner is not configured on this deployment. Plan by hand, or try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+    get:
+      tags:
+        - Migrate
+      summary: List a migration's proposals
+      description: |-
+        The migration's proposals, newest first.
+
+        **Scope:** `read`.
+      operationId: listMigrationProposals
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 493
+      parameters:
+        - name: migration_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        200:
+          description: The proposals.
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MigrationProposalList"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          description: "`MIGRATION_NOT_FOUND`: no migration with this id exists in your organization."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `MIGRATE_UNAVAILABLE`: Pantech Migrate is not available on this deployment yet. Try again later.
+            `MIGRATE_PLANNER_UNAVAILABLE`: the migration planner is not configured on this deployment. Plan by hand, or try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/migrations/{migration_id}/proposals/{proposal_id}:
+    get:
+      tags:
+        - Migrate
+      summary: Get a migration proposal
+      description: |-
+        One proposal. Read it until its `status` is no longer `running`.
+
+        **Scope:** `read`.
+      operationId: getMigrationProposal
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 493
+      parameters:
+        - name: migration_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: proposal_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        200:
+          description: The proposal.
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MigrationProposal"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          description: "`MIGRATION_NOT_FOUND` or `MIGRATION_PROPOSAL_NOT_FOUND`: no such migration, or no proposal with this id for it."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `MIGRATE_UNAVAILABLE`: Pantech Migrate is not available on this deployment yet. Try again later.
+            `MIGRATE_PLANNER_UNAVAILABLE`: the migration planner is not configured on this deployment. Plan by hand, or try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/migrations/{migration_id}/proposals/{proposal_id}/apply:
+    post:
+      tags:
+        - Migrate
+      summary: Apply a migration proposal
+      description: |-
+        Writes a `proposed` proposal's choices to its migration: each item it moves gets its proposed plan (and is included again if it was excluded), each item it leaves behind is excluded. The proposal is checked again against the migration as it is now, and each change is the same edit as `PATCH /public/v1/migrations/{migration_id}/items`. Nothing is created or moved. Owners and admins only.
+
+        **Idempotency:** safe to repeat: applying an applied proposal changes nothing.
+
+        **Scope:** `write`.
+      operationId: applyMigrationProposal
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 493
+      parameters:
+        - name: migration_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: proposal_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        200:
+          description: The proposal, applied.
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MigrationProposal"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          description: "`MIGRATION_NOT_FOUND` or `MIGRATION_PROPOSAL_NOT_FOUND`: no such migration, or no proposal with this id for it."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        409:
+          description: "`MIGRATION_PROPOSAL_HELD`: the migration needs a review by Pantech first. `MIGRATION_PROPOSAL_NOT_APPLICABLE`: the proposal is still running or failed. `MIGRATION_PROPOSAL_STALE`: the migration changed since; ask for a new proposal. `CONFLICT`: the migration changed at the same time; retry."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `MIGRATE_UNAVAILABLE`: Pantech Migrate is not available on this deployment yet. Try again later.
+            `MIGRATE_PLANNER_UNAVAILABLE`: the migration planner is not configured on this deployment. Plan by hand, or try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
   /public/v1/migrations/{migration_id}/database-imports:
     post:
       tags:
@@ -24331,7 +24767,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         409:
-          description: "`DATABASE_IMPORT_DESTINATION_IN_USE`: the database already has an import in progress. `DATABASE_IMPORT_ITEM_NOT_IMPORTABLE`: the item is excluded or its engine is not offered. `IDEMPOTENCY_CONFLICT`: the key was used for a different request."
+          description: "`DATABASE_IMPORT_DESTINATION_IN_USE`: the database already has an import in progress. `DATABASE_IMPORT_ITEM_NOT_IMPORTABLE`: the item is excluded or its engine is not offered. `IDEMPOTENCY_CONFLICT`: the key was used for a different request. `MIGRATION_REVIEW_REQUIRED`: Pantech is reviewing the plan before moves start; its creator is emailed when it is approved. `MIGRATION_REVIEW_REJECTED`: Pantech did not approve moves from this plan."
           content:
             "application/problem+json":
               schema:
@@ -24822,7 +25258,7 @@ paths:
               schema:
                 "$ref": "#/components/schemas/Problem"
         409:
-          description: "`KUBERNETES_CLUSTER_NOT_RUNNING`, `KUBERNETES_MOVE_CLUSTER_BUSY`, `IDEMPOTENCY_CONFLICT`."
+          description: "`KUBERNETES_CLUSTER_NOT_RUNNING`, `KUBERNETES_MOVE_CLUSTER_BUSY`, `IDEMPOTENCY_CONFLICT`. `MIGRATION_REVIEW_REQUIRED`: Pantech is reviewing the plan before moves start; its creator is emailed when it is approved. `MIGRATION_REVIEW_REJECTED`: Pantech did not approve moves from this plan."
           content:
             "application/problem+json":
               schema:
@@ -31250,7 +31686,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         409:
-          description: "`SERVER_COPY_IN_PROGRESS`: this server already has a copy in progress. `IDEMPOTENCY_CONFLICT`: this Idempotency-Key was used for another request."
+          description: "`SERVER_COPY_IN_PROGRESS`: this server already has a copy in progress. `IDEMPOTENCY_CONFLICT`: this Idempotency-Key was used for another request. `MIGRATION_REVIEW_REQUIRED`: Pantech is reviewing the plan before moves start; its creator is emailed when it is approved. `MIGRATION_REVIEW_REJECTED`: Pantech did not approve moves from this plan."
           content:
             "application/problem+json":
               schema:
@@ -36724,6 +37160,77 @@ components:
                   type: array
                   items:
                     $ref: "#/components/schemas/IamStatement"
+    InstanceAccess:
+      type: object
+      required:
+        - window_days
+        - available
+        - since
+        - until
+        - sources
+      properties:
+        window_days:
+          type: integer
+          description: "How many days the sources cover: 7."
+        available:
+          type: boolean
+          description: "False where access records are not collected for this instance's host."
+        since:
+          type:
+            - string
+            - "null"
+          description: "Start of the window (RFC 3339); null when not available."
+        until:
+          type:
+            - string
+            - "null"
+          description: "End of the window (RFC 3339); null when not available."
+        sources:
+          type: array
+          description: "One row per source address and port, the most frequent first, at most 200."
+          items:
+            type: object
+            required:
+              - ip
+              - port
+              - service
+              - count
+              - first_seen
+              - last_seen
+              - country
+              - network
+            properties:
+              ip:
+                type: string
+                description: "The source address."
+              port:
+                type: integer
+                description: "22 or 3389."
+              service:
+                type: string
+                description: "`ssh` for port 22, `rdp` for port 3389."
+                enum:
+                  - ssh
+                  - rdp
+              count:
+                type: integer
+                description: "Connections the source opened in the window."
+              first_seen:
+                type: string
+                description: "Start of the first hour the source was seen in (RFC 3339)."
+              last_seen:
+                type: string
+                description: "Start of the latest hour the source was seen in (RFC 3339)."
+              country:
+                type:
+                  - string
+                  - "null"
+                description: "ISO 3166-1 alpha-2 country of the address; null until location data is available."
+              network:
+                type:
+                  - string
+                  - "null"
+                description: "The network that announces the address; null until location data is available."
     MetricsSeries:
       type: object
       required:
@@ -38366,6 +38873,29 @@ components:
         pdf_bytes:
           type: integer
           description: The size of the PDF.
+    FocusExport:
+      type: object
+      description: "A month's billed charges as FinOps FOCUS 1.2 rows."
+      required: [month, focus_version, columns, rows]
+      properties:
+        month:
+          type: string
+          description: "`YYYY-MM`."
+        focus_version:
+          type: string
+          description: "The FOCUS version the rows follow, `1.2`."
+        columns:
+          type: array
+          description: The FOCUS columns, in specification order.
+          items:
+            type: string
+        rows:
+          type: array
+          description: "One object per row, keyed by FOCUS column; a column that does not apply is left out. Every value is a string; amounts are decimals in the major unit."
+          items:
+            type: object
+            additionalProperties:
+              type: string
     ReceiptList:
       type: object
       required:
@@ -39412,6 +39942,98 @@ components:
           description: YYYY-MM.
         amount_minor:
           type: integer
+    CloudInstanceUsage:
+      type:
+        - object
+        - "null"
+      description: >-
+        The server's CPU, network and disk use over the last `window_days`, read from the source cloud's own
+        monitoring (CloudWatch, Azure Monitor, Cloud Monitoring, or the provider's metrics API through your
+        agent). Nothing enters the server. Null when the source did not report it; the scan's `warnings` then
+        carry `usage_unavailable:<reason>`. A figure the source does not report is null, never estimated.
+      required:
+        - window_days
+        - samples
+        - cpu_average_percent
+        - cpu_p95_percent
+        - network_out_bytes_per_day
+        - network_in_bytes_per_day
+        - disk_read_bytes_per_day
+        - disk_write_bytes_per_day
+        - source
+      properties:
+        window_days:
+          type: integer
+          description: The window asked for (14; 1 for Linode, whose API keeps a day).
+        samples:
+          type: integer
+          description: Data points behind the figures.
+        cpu_average_percent:
+          type:
+            - number
+            - "null"
+          description: Average CPU over the window, 0-100 of the whole server.
+        cpu_p95_percent:
+          type:
+            - number
+            - "null"
+          description: 95th percentile of the CPU samples (hourly where the source allows), 0-100.
+        network_out_bytes_per_day:
+          type:
+            - integer
+            - "null"
+          description: Bytes sent per day, averaged over the days with data.
+        network_in_bytes_per_day:
+          type:
+            - integer
+            - "null"
+        disk_read_bytes_per_day:
+          type:
+            - integer
+            - "null"
+        disk_write_bytes_per_day:
+          type:
+            - integer
+            - "null"
+        source:
+          type: string
+          description: "`cloudwatch`, `azure_monitor`, `gcp_monitoring`, or the agent provider's slug (`digitalocean`, `hetzner`, `linode`, `vultr`)."
+    CloudSecurityFindings:
+      type:
+        - object
+        - "null"
+      description: >-
+        The source cloud's own security findings on the scanned servers (AWS GuardDuty): finding types and
+        counts only. Null when they were not read; `warnings` then say why
+        (`security_findings_unavailable:not_enabled` or `:permission_denied`).
+      required:
+        - source
+        - findings
+      properties:
+        source:
+          type: string
+          enum:
+            - guardduty
+        findings:
+          type: array
+          description: Crypto mining (`CryptoCurrency:*`), backdoor (`Backdoor:*`) and trojan (`Trojan:*`) finding types only.
+          items:
+            type: object
+            required:
+              - type
+              - count
+              - instances
+            properties:
+              type:
+                type: string
+                examples:
+                  - CryptoCurrency:EC2/BitcoinTool.B!DNS
+              count:
+                type: integer
+                description: Findings of this type.
+              instances:
+                type: integer
+                description: Scanned servers they were reported on.
     CloudCost:
       type:
         - object
@@ -39450,6 +40072,7 @@ components:
         - cost
         - warnings
         - truncated
+        - security_findings
         - inventory
       properties:
         id:
@@ -39511,12 +40134,14 @@ components:
           type: array
           items:
             type: string
-          description: "Parts not read, e.g. `cost_unavailable` or `region_denied:eu-south-1`."
+          description: "Parts not read, e.g. `cost_unavailable`, `region_denied:eu-south-1` or `usage_unavailable:permission_denied` (usage reasons: `permission_denied`, `not_supported`, `provider_error`, `rate_limited`, `truncated`)."
         truncated:
           type: array
           items:
             type: string
           description: Kinds cut at 2,000 items.
+        security_findings:
+          $ref: "#/components/schemas/CloudSecurityFindings"
         inventory:
           $ref: "#/components/schemas/CloudInventory"
     CloudScanList:
@@ -39993,6 +40618,7 @@ components:
               - private_ip
               - key_name
               - launched_at
+              - usage
             properties:
               id:
                 type: string
@@ -40059,6 +40685,8 @@ components:
                   - string
                   - "null"
                 format: date-time
+              usage:
+                $ref: "#/components/schemas/CloudInstanceUsage"
         volumes:
           type: array
           items:
@@ -40510,6 +41138,104 @@ components:
           type:
             - string
             - "null"
+    MigrationProposal:
+      type: object
+      description: An AI migration proposal (docs ADR 0207). It only proposes; apply it to change the migration.
+      required: [id, migration_id, status, failure_code, model, safety_level, rounds, input_tokens, output_tokens, proposal, created_at, completed_at, applied_at]
+      properties:
+        id:
+          type: string
+          description: "`mpr_...`"
+        migration_id:
+          type: string
+        status:
+          type: string
+          enum: [running, proposed, held, failed, applied]
+          description: "`held`: the migration needs a review by Pantech before the proposal can be applied."
+        failure_code:
+          type: [string, "null"]
+          description: "Why a `failed` proposal stopped: `round_limit`, `time_limit`, `model_unavailable`, `invalid_proposal` or `interrupted`; null otherwise."
+        model:
+          type: string
+          description: The model that made the proposal.
+        safety_level:
+          type: string
+          enum: [safe, review, high, unknown]
+          description: Pantech's safety verdict on the source estate when the proposal was made.
+        rounds:
+          type: integer
+        input_tokens:
+          type: integer
+        output_tokens:
+          type: integer
+        proposal:
+          $ref: "#/components/schemas/MigrationProposalPlan"
+        created_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: [string, "null"]
+          format: date-time
+        applied_at:
+          type: [string, "null"]
+          format: date-time
+    MigrationProposalPlan:
+      type: [object, "null"]
+      description: The validated proposal; null while running or after a failure.
+      required: [items, safety_summary, risks, customer_questions, total_monthly_saving_minor, currency]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/MigrationProposalItem"
+        safety_summary:
+          type: string
+        risks:
+          type: array
+          items:
+            type: string
+        customer_questions:
+          type: array
+          items:
+            type: string
+        total_monthly_saving_minor:
+          type: integer
+          description: Sum of the items' savings, minor units of `currency`.
+        currency:
+          type: string
+          enum: [USD]
+    MigrationProposalItem:
+      type: object
+      required: [item_key, action, pantech_plan_slug, wave, downtime_note, monthly_saving_minor]
+      properties:
+        item_key:
+          type: string
+          description: The migration item's key.
+        action:
+          type: string
+          enum: [move, leave_behind]
+        pantech_plan_slug:
+          type: [string, "null"]
+          description: An active Pantech plan for a moved server or database; null otherwise.
+        wave:
+          type: integer
+          description: Move order, 1 first; 0 for an item left behind.
+        downtime_note:
+          type: string
+        monthly_saving_minor:
+          type: integer
+          description: List price at the source minus the Pantech plan's price (the whole list price for an item left behind), USD minor units a month; 0 when either price is unknown, negative when Pantech costs more.
+    MigrationProposalList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/MigrationProposal"
+        next_cursor:
+          type: [string, "null"]
+          description: "Always null: this list is returned whole."
     MigrationInvites:
       type: object
       required:
@@ -40916,6 +41642,10 @@ components:
         - source_currency
         - source_months
         - source_scope
+        - source_list_priced
+        - source_list_monthly_minor
+        - source_list_servers
+        - source_list_unpriced
       properties:
         currency:
           type: string
@@ -40953,6 +41683,20 @@ components:
           description: "`whole_account`: the source figure is the whole cloud bill."
           enum:
             - whole_account
+        source_list_priced:
+          type: boolean
+          description: "True when every planned server's source machine was priced at its provider's public on-demand list price."
+        source_list_monthly_minor:
+          type:
+            - integer
+            - "null"
+          description: "The planned servers' source machines at their provider's public on-demand list price, in USD cents over a 730-hour month. Null unless source_list_priced. Useful where the source's own bill cannot be read."
+        source_list_servers:
+          type: integer
+          description: Planned servers considered for the list price.
+        source_list_unpriced:
+          type: integer
+          description: "Planned servers with no list price (an unsupported provider or an unknown machine type); they are never estimated."
     MigrationSummary:
       type: object
       required:
@@ -40972,6 +41716,27 @@ components:
           description: Planned items per kind.
           additionalProperties:
             type: integer
+    MigrationRiskReason:
+      type: object
+      description: "One thing about the scanned resources that asked for a review, in neutral words."
+      required:
+        - code
+        - message
+        - count
+      properties:
+        code:
+          type: string
+          description: "`gpu_instances`, `identical_large_fleet`, `high_total_vcpu`, `new_source_account` or `new_organization`. New codes may be added."
+          examples:
+            - gpu_instances
+        message:
+          type: string
+          description: Safe to show as is.
+          examples:
+            - The plan includes GPU or accelerator servers.
+        count:
+          type: integer
+          description: "The figure behind it: servers, vCPUs, or the account's age in days."
     Migration:
       type: object
       required:
@@ -40987,6 +41752,9 @@ components:
         - items
         - created_at
         - updated_at
+        - risk_level
+        - risk_reasons
+        - review_status
       properties:
         id:
           type: string
@@ -41024,6 +41792,29 @@ components:
         updated_at:
           type: string
           format: date-time
+        risk_level:
+          type:
+            - string
+            - "null"
+          enum:
+            - safe
+            - review
+            - high
+            - null
+          description: "What Pantech's automatic review of the scanned resources found. `review` and `high` hold the plan for a short review by Pantech before any move starts. Null for a plan made before plans were reviewed."
+        risk_reasons:
+          type: array
+          items:
+            $ref: "#/components/schemas/MigrationRiskReason"
+          description: What asked for a review, heaviest first. Empty for a safe plan.
+        review_status:
+          type: string
+          enum:
+            - not_required
+            - pending
+            - approved
+            - rejected
+          description: "`not_required` (moves start freely), `pending` (Pantech is reviewing the plan; moves answer `409 MIGRATION_REVIEW_REQUIRED` until it is approved, and the plan's creator is emailed the decision), `approved`, or `rejected` (moves answer `409 MIGRATION_REVIEW_REJECTED`)."
     MigrationList:
       type: object
       required:

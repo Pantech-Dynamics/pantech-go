@@ -327,3 +327,40 @@ const (
 	// `privacy`: the TLD's registry always hides contacts (.ng), so privacy cannot be off.
 	CodePrivacyAlwaysOn = "PRIVACY_ALWAYS_ON"
 )
+
+// Problem codes of Migrate's review gate and AI migration proposals. Branch
+// on them with IsCode.
+const (
+	// Pantech Migrate is not available on this deployment yet (503).
+	CodeMigrateUnavailable = "MIGRATE_UNAVAILABLE"
+	// The migration planner is not configured on this deployment: plan by
+	// hand, or try again later (503).
+	CodeMigratePlannerUnavailable = "MIGRATE_PLANNER_UNAVAILABLE"
+	// Pantech is reviewing the plan before moves start; its creator is
+	// emailed when it is approved (409, on every move).
+	CodeMigrationReviewRequired = "MIGRATION_REVIEW_REQUIRED"
+	// Pantech did not approve moves from this plan (409, on every move).
+	CodeMigrationReviewRejected = "MIGRATION_REVIEW_REJECTED"
+	// 404s.
+	CodeMigrationNotFound         = "MIGRATION_NOT_FOUND"
+	CodeMigrationProposalNotFound = "MIGRATION_PROPOSAL_NOT_FOUND"
+	// A proposal for this migration is still being made (409).
+	CodeMigrationProposalRunning = "MIGRATION_PROPOSAL_RUNNING"
+	// The migration needs a review by Pantech first, so the proposal cannot
+	// be applied (409).
+	CodeMigrationProposalHeld = "MIGRATION_PROPOSAL_HELD"
+	// The proposal is still running or failed (409).
+	CodeMigrationProposalNotApplicable = "MIGRATION_PROPOSAL_NOT_APPLICABLE"
+	// The migration changed since the proposal was made: ask for a new one (409).
+	CodeMigrationProposalStale = "MIGRATION_PROPOSAL_STALE"
+)
+
+// Problem codes of the FOCUS billing export. Branch on them with IsCode.
+const (
+	// month is missing, not YYYY-MM, or in the future (400).
+	CodeInvalidMonth = "INVALID_MONTH"
+	// format is not csv or json (400).
+	CodeInvalidFormat = "INVALID_FORMAT"
+	// Billing is not answering right now: wait a few seconds, then retry (503).
+	CodeBillingUnavailable = "BILLING_UNAVAILABLE"
+)
