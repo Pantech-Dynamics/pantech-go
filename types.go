@@ -89,6 +89,10 @@ type PutDynamicIPRequest struct {
 	Connections *string `json:"connections,omitempty"`
 	// Allow rotating the address on demand. Requires on-demand rotation enabled for your organization.
 	OnDemand *bool `json:"on_demand,omitempty"`
+	// What happens if the dynamic IP path becomes unreachable: static (default) or block (kill switch; requires agent 0.5.3+).
+	FallbackPolicy *string `json:"fallback_policy,omitempty"`
+	// When true, pauses scheduled rotations while holding the current dynamic IP. When false, resumes the schedule.
+	Paused *bool `json:"paused,omitempty"`
 }
 
 // DynamicIP is an instance's Dynamic IP configuration and status.
@@ -100,6 +104,10 @@ type DynamicIP struct {
 	Connections string `json:"connections"`
 	// Whether on-demand rotation is allowed.
 	OnDemand bool `json:"on_demand"`
+	// What happens if the dynamic IP path becomes unreachable. One of: static, block.
+	FallbackPolicy string `json:"fallback_policy"`
+	// Whether scheduled rotations are currently paused to hold the active dynamic IP.
+	Paused bool `json:"paused"`
 	// Current Dynamic IP state. One of: enabling, active, degraded, disabling, off, failed.
 	State string `json:"state"`
 	// The rotating public address in use now; nil before the first one is ready or while degraded onto the instance's static address.
