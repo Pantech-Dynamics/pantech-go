@@ -2,11 +2,13 @@
 // read-only role, scans it, plans the move, prints the price comparison and
 // writes the plan as Terraform.
 //
-//	PANTECH_API_KEY=PAN_… go run ./examples/migrate-from-aws [-name "Production AWS"] [-region af-abj] [-out ./pantech-migration]
+//	PANTECH_API_KEY=PAN_… go run ./examples/migrate-from-aws [-name "Production AWS"] [-region af-abj] [-out ./pantech-migration] [-propose]
 //
 // It prints a link that creates the role in your AWS account. Create the
 // stack, then paste its RoleArn output when asked, or pass it up front with
-// -role-arn or PANTECH_ROLE_ARN. No AWS access keys are ever sent.
+// -role-arn or PANTECH_ROLE_ARN. No AWS access keys are ever sent. With
+// -propose it also asks Pantech's AI planner which servers to move, onto
+// which plan and in which wave, and prints the proposal without applying it.
 package main
 
 import (
@@ -29,6 +31,7 @@ func main() {
 	region := flag.String("region", "", "the Pantech region to plan for (default: the first region)")
 	roleARN := flag.String("role-arn", os.Getenv("PANTECH_ROLE_ARN"), "the stack's RoleArn output (default: $PANTECH_ROLE_ARN, else asked for)")
 	out := flag.String("out", "pantech-migration", "directory to write the Terraform files to")
+	propose := flag.Bool("propose", false, "ask the AI planner for a proposal and print it")
 	flag.Parse()
 
 	c, err := pantech.NewClient()
@@ -127,6 +130,49 @@ func main() {
 		}
 		if e.SourceKnown && e.SourceMonthlyMinor != nil {
 			fmt.Printf("AWS: %s a month, the whole bill averaged over %d months\n", money(*e.SourceMonthlyMinor, deref(e.SourceCurrency)), e.SourceMonths)
+		}
+		if e.SourceListPriced && e.SourceListMonthlyMinor != nil {
+			fmt.Printf("AWS list price of the planned servers: %s a month (%d servers)\n", money(*e.SourceListMonthlyMinor, "USD"), e.SourceListServers)
+		} else if e.SourceListUnpriced > 0 {
+			fmt.Printf("  %d planned servers have no public list price\n", e.SourceListUnpriced)
+		}
+	}
+
+	// Plans with a risk level of review or high wait for a short review by
+	// Pantech before any move starts; the plan's creator is emailed.
+	if plan.ReviewStatus == pantech.MigrationReviewPending {
+		fmt.Println("\nPantech is reviewing this plan before moves can start:")
+		for _, r := range plan.RiskReasons {
+			fmt.Println("  " + r.Message)
+		}
+	}
+
+	// Optionally ask the AI planner. It only proposes; ApplyProposal writes
+	// its choices to the plan.
+	if *propose {
+		p, err := c.Migrate.CreateProposal(ctx, plan.ID)
+		if err != nil {
+			log.Fatal(err)
+		}
+		p, err = c.Migrate.WaitForProposal(ctx, plan.ID, p.ID, &pantech.WaitOptions{Interval: 3 * time.Second, Timeout: 3 * time.Minute})
+		if err != nil {
+			log.Fatal(err)
+		}
+		if p.Status == pantech.MigrationProposalHeld {
+			fmt.Println("\nThe proposal is held until Pantech has reviewed the plan.")
+		}
+		if pp := p.Proposal; pp != nil {
+			fmt.Printf("\nproposal %s (%s): saves %s a month\n%s\n", p.ID, p.Status, money(pp.TotalMonthlySavingMinor, pp.Currency), pp.SafetySummary)
+			for _, it := range pp.Items {
+				if it.Action == pantech.MigrationProposalMove {
+					fmt.Printf("  wave %d: move %s onto %s\n", it.Wave, it.ItemKey, deref(it.PantechPlanSlug))
+				} else {
+					fmt.Printf("  leave %s behind\n", it.ItemKey)
+				}
+			}
+			for _, q := range pp.CustomerQuestions {
+				fmt.Println("  question:", q)
+			}
 		}
 	}
 

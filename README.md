@@ -89,7 +89,7 @@ a `Client` does not show it. `c.Me.Get(ctx)` describes the key; `c.Me.Revoke(ctx
 `c.Databases`, `c.Kubernetes`, `c.ObjectStorage`, `c.Buckets`, `c.SSHKeys`, `c.Webhooks`,
 `c.Migrate`, `c.DNS`, `c.Domains`, `c.Registry`, `c.Functions`, `c.IAM`, `c.Certificates`, `c.Operations`,
 `c.Catalog` (regions, plans, images, disk offerings, database engines, Kubernetes versions, price
-estimates), `c.Billing` (credit, receipts, usage) and `c.Me`.
+estimates), `c.Billing` (credit, receipts, usage, FOCUS cost export) and `c.Me`.
 
 Request types follow the API's field names. Optional fields are pointers, and a nil field is not
 sent; `pantech.Ptr` sets one inline:
@@ -201,6 +201,39 @@ dip, err = c.Instances.RotateDynamicIP(ctx, "vm_…")
 dip, err = c.Instances.DisableDynamicIP(ctx, "vm_…")
 ```
 
+## SSH and RDP access
+
+`c.Instances.GetAccess` says who connected to an instance's SSH (22) and RDP (3389) ports over
+the last seven days: one row per source address and port, the most frequent first, with a count,
+when it was first and last seen, and its country and network once location data is available.
+It is recorded from connection metadata on the host: addresses, ports and counts, never what a
+connection carried.
+
+```go
+acc, err := c.Instances.GetAccess(ctx, "vm_…")
+if acc.Available {
+	for _, src := range acc.Sources {
+		fmt.Println(src.Service, src.IP, src.Count, src.LastSeen)
+	}
+}
+```
+
+## FOCUS cost export
+
+`c.Billing.GetFocusExport` returns a calendar month's billed charges as
+[FinOps FOCUS 1.2](https://focus.finops.org) rows, and `GetFocusExportCSV` the same month as the
+CSV file any FOCUS-aware cost tool loads. Amounts are exactly what was billed, in your billing
+currency, as decimal strings in the major unit (`"12.50"`).
+
+```go
+exp, err := c.Billing.GetFocusExport(ctx, "2026-11")
+for _, row := range exp.Rows {
+	fmt.Println(row["ChargeCategory"], row["BilledCost"], row["BillingCurrency"])
+}
+csv, err := c.Billing.GetFocusExportCSV(ctx, "2026-11")
+err = os.WriteFile("pantech-focus-2026-11.csv", csv, 0o644)
+```
+
 ## Move from another cloud
 
 `c.Migrate` connects an account in another cloud read-only, scans what runs there, and plans the
@@ -245,8 +278,46 @@ _, err = c.Migrate.RevokeAgent(ctx, conn.ID) // ends the agent's access at once
 ```
 
 A failed connection or scan returns a `*pantech.CloudFailureError` whose `Failure.Message` says
-what to do. `c.Migrate.UpdateItem` excludes an item or changes its plan, size, range or role before
+what to do. A scan also reads each server's CPU, network and disk use from the source cloud's own
+monitoring (`CloudInstance.Usage`, nil where the source did not report it) and, on AWS, the
+account's crypto-mining, backdoor and trojan findings (`CloudScan.SecurityFindings`). The plan's
+`Estimate.SourceListMonthlyMinor` prices the planned servers at their provider's public list
+price, useful where the source's own bill cannot be read. `c.Migrate.UpdateItem` excludes an item or changes its plan, size, range or role before
 you export. The whole flow is in [`examples/migrate-from-aws`](examples/migrate-from-aws).
+
+### Review and AI proposals
+
+Pantech reviews every plan's scanned resources automatically. A plan whose `RiskLevel` is
+`review` or `high` has `ReviewStatus` `pending` until Pantech has looked at it (`RiskReasons` say
+why, in words safe to show); until then every move answers `409 MIGRATION_REVIEW_REQUIRED`, and
+`409 MIGRATION_REVIEW_REJECTED` if it was not approved. The plan's creator is emailed the decision.
+
+```go
+_, err := c.Migrate.StartServerCopy(ctx, plan.ID, req)
+if pantech.IsCode(err, pantech.CodeMigrationReviewRequired) {
+	// Try again once the plan is approved.
+}
+```
+
+Pantech's AI planner proposes, item by item, which servers, databases and volumes to move, onto
+which Pantech plan, in which wave, and which to leave behind, with a safety summary, risks,
+questions to answer and the monthly saving. It reads only sizes, instance types, regions and
+prices, and changes nothing until you apply the proposal:
+
+```go
+p, err := c.Migrate.CreateProposal(ctx, plan.ID)
+p, err = c.Migrate.WaitForProposal(ctx, plan.ID, p.ID, nil) // usually under 90 seconds
+switch p.Status {
+case pantech.MigrationProposalProposed:
+	p, err = c.Migrate.ApplyProposal(ctx, plan.ID, p.ID) // sets each item's plan, excludes the rest
+case pantech.MigrationProposalHeld:
+	// The plan needs Pantech's review first.
+}
+```
+
+A failed proposal returns a `*pantech.MigrationProposalError`; `ListProposals` and `GetProposal`
+read earlier ones. `CodeMigratePlannerUnavailable` (503) means the planner is not offered on this
+deployment: plan by hand with `UpdateItem`.
 
 ### Moving what the plan lists
 

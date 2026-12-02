@@ -968,6 +968,41 @@ type InstanceSpec struct {
 	DiskGB   int `json:"disk_gb"`
 }
 
+// InstanceAccess is who connected to an instance's SSH and RDP ports over
+// the last WindowDays days.
+type InstanceAccess struct {
+	// How many days the sources cover: 7.
+	WindowDays int `json:"window_days"`
+	// False where access records are not collected for this instance's host.
+	Available bool `json:"available"`
+	// Start of the window; nil when not available.
+	Since *time.Time `json:"since"`
+	// End of the window; nil when not available.
+	Until *time.Time `json:"until"`
+	// One row per source address and port, the most frequent first, at most 200.
+	Sources []InstanceAccessSource `json:"sources"`
+}
+
+// InstanceAccessSource is one source address and port that connected to an
+// instance.
+type InstanceAccessSource struct {
+	IP string `json:"ip"`
+	// 22 or 3389.
+	Port int `json:"port"`
+	// `ssh` for port 22, `rdp` for port 3389. One of: ssh, rdp.
+	Service string `json:"service"`
+	// Connections the source opened in the window.
+	Count int `json:"count"`
+	// Start of the first hour the source was seen in.
+	FirstSeen time.Time `json:"first_seen"`
+	// Start of the latest hour the source was seen in.
+	LastSeen time.Time `json:"last_seen"`
+	// ISO 3166-1 alpha-2 country of the address; nil until location data is available.
+	Country *string `json:"country"`
+	// The network that announces the address; nil until location data is available.
+	Network *string `json:"network"`
+}
+
 // Instance is the API's instance object.
 type Instance struct {
 	// e.g. `vm_06gf...`.
@@ -1587,6 +1622,19 @@ type CreateCreditPurchaseRequest struct {
 type ReceiptFact struct {
 	Label string `json:"label"`
 	Value string `json:"value"`
+}
+
+// FocusExport is a month's billed charges as FinOps FOCUS 1.2 rows.
+type FocusExport struct {
+	// YYYY-MM.
+	Month string `json:"month"`
+	// The FOCUS version the rows follow, `1.2`.
+	FocusVersion string `json:"focus_version"`
+	// The FOCUS columns, in specification order.
+	Columns []string `json:"columns"`
+	// One map per row, keyed by FOCUS column; a column that does not apply is
+	// left out. Every value is a string; amounts are decimals in the major unit.
+	Rows []map[string]string `json:"rows"`
 }
 
 // Receipt is the API's receipt object.
@@ -2284,6 +2332,52 @@ type CloudInstance struct {
 	KeyName          *string    `json:"key_name"`
 	LaunchedAt       *time.Time `json:"launched_at"`
 	OSName           *string    `json:"os_name"`
+	// CPU, network and disk use read from the source cloud's own monitoring;
+	// nil when the source did not report it (Warnings then carry
+	// usage_unavailable:<reason>).
+	Usage *CloudInstanceUsage `json:"usage"`
+}
+
+// CloudInstanceUsage is a server's CPU, network and disk use over the last
+// WindowDays, read from the source cloud's own monitoring. Nothing enters
+// the server. A figure the source does not report is nil, never estimated.
+type CloudInstanceUsage struct {
+	// The window asked for (14; 1 for Linode, whose API keeps a day).
+	WindowDays int `json:"window_days"`
+	// Data points behind the figures.
+	Samples int `json:"samples"`
+	// Average CPU over the window, 0-100 of the whole server.
+	CPUAveragePercent *float64 `json:"cpu_average_percent"`
+	// 95th percentile of the CPU samples (hourly where the source allows), 0-100.
+	CPUP95Percent *float64 `json:"cpu_p95_percent"`
+	// Bytes sent per day, averaged over the days with data.
+	NetworkOutBytesPerDay *int64 `json:"network_out_bytes_per_day"`
+	NetworkInBytesPerDay  *int64 `json:"network_in_bytes_per_day"`
+	DiskReadBytesPerDay   *int64 `json:"disk_read_bytes_per_day"`
+	DiskWriteBytesPerDay  *int64 `json:"disk_write_bytes_per_day"`
+	// `cloudwatch`, `azure_monitor`, `gcp_monitoring`, or the agent provider's
+	// slug (`digitalocean`, `hetzner`, `linode`, `vultr`).
+	Source string `json:"source"`
+}
+
+// CloudSecurityFindings are the source cloud's own security findings on the
+// scanned servers: finding types and counts only.
+type CloudSecurityFindings struct {
+	// One of: guardduty.
+	Source string `json:"source"`
+	// Crypto mining (`CryptoCurrency:*`), backdoor (`Backdoor:*`) and trojan
+	// (`Trojan:*`) finding types only.
+	Findings []CloudSecurityFinding `json:"findings"`
+}
+
+// CloudSecurityFinding is one finding type and how often it was reported.
+type CloudSecurityFinding struct {
+	// Such as CryptoCurrency:EC2/BitcoinTool.B!DNS.
+	Type string `json:"type"`
+	// Findings of this type.
+	Count int `json:"count"`
+	// Scanned servers they were reported on.
+	Instances int `json:"instances"`
 }
 
 // CloudVolume is a disk a scan found.
@@ -2472,10 +2566,16 @@ type CloudScan struct {
 	Counts  *CloudScanCounts `json:"counts"`
 	// The source account's whole bill, every service.
 	Cost *CloudCost `json:"cost"`
-	// Parts not read, e.g. `cost_unavailable` or `region_denied:eu-south-1`.
+	// Parts not read, e.g. `cost_unavailable`, `region_denied:eu-south-1` or
+	// `usage_unavailable:permission_denied` (usage reasons: `permission_denied`,
+	// `not_supported`, `provider_error`, `rate_limited`, `truncated`).
 	Warnings []string `json:"warnings"`
 	// Kinds cut at 2,000 items.
 	Truncated []string `json:"truncated"`
+	// The source cloud's own security findings on the scanned servers; nil
+	// when they were not read (Warnings then say why:
+	// `security_findings_unavailable:not_enabled` or `:permission_denied`).
+	SecurityFindings *CloudSecurityFindings `json:"security_findings"`
 	// Everything the scan found; only with GetCloudScanParams{Include: "inventory"}.
 	Inventory *CloudInventory `json:"inventory"`
 }
@@ -2624,6 +2724,18 @@ type MigrationEstimate struct {
 	SourceMonths       int      `json:"source_months"`
 	// `whole_account`: the source figure is the whole cloud bill. One of: whole_account.
 	SourceScope string `json:"source_scope"`
+	// True when every planned server's source machine was priced at its
+	// provider's public on-demand list price.
+	SourceListPriced bool `json:"source_list_priced"`
+	// The planned servers' source machines at their provider's public
+	// on-demand list price, in USD cents over a 730-hour month. Nil unless
+	// SourceListPriced. Useful where the source's own bill cannot be read.
+	SourceListMonthlyMinor *int64 `json:"source_list_monthly_minor"`
+	// Planned servers considered for the list price.
+	SourceListServers int `json:"source_list_servers"`
+	// Planned servers with no list price (an unsupported provider or an
+	// unknown machine type); they are never estimated.
+	SourceListUnpriced int `json:"source_list_unpriced"`
 }
 
 // Migration is the API's migration object.
@@ -2644,6 +2756,89 @@ type Migration struct {
 	Items     []MigrationItem `json:"items"`
 	CreatedAt time.Time       `json:"created_at"`
 	UpdatedAt time.Time       `json:"updated_at"`
+	// What Pantech's automatic review of the scanned resources found: one of
+	// MigrationRiskSafe, MigrationRiskReview, MigrationRiskHigh. Review and
+	// high hold the plan for a short review by Pantech before any move
+	// starts. Nil for a plan made before plans were reviewed.
+	RiskLevel *string `json:"risk_level"`
+	// What asked for a review, heaviest first. Empty for a safe plan.
+	RiskReasons []MigrationRiskReason `json:"risk_reasons"`
+	// One of MigrationReviewNotRequired (moves start freely),
+	// MigrationReviewPending (moves answer 409 MIGRATION_REVIEW_REQUIRED until
+	// it is approved; the plan's creator is emailed the decision),
+	// MigrationReviewApproved or MigrationReviewRejected (moves answer 409
+	// MIGRATION_REVIEW_REJECTED).
+	ReviewStatus string `json:"review_status"`
+}
+
+// MigrationRiskReason is one thing about the scanned resources that asked
+// for a review, in neutral words.
+type MigrationRiskReason struct {
+	// `gpu_instances`, `identical_large_fleet`, `high_total_vcpu`,
+	// `new_source_account` or `new_organization`. New codes may be added.
+	Code string `json:"code"`
+	// Safe to show as is.
+	Message string `json:"message"`
+	// The figure behind it: servers, vCPUs, or the account's age in days.
+	Count int `json:"count"`
+}
+
+// MigrationProposal is a migration proposal from Pantech's AI planner. It
+// only proposes; apply it with ApplyProposal to change the migration.
+type MigrationProposal struct {
+	// `mpr_…`.
+	ID          string `json:"id"`
+	MigrationID string `json:"migration_id"`
+	// One of MigrationProposalRunning, MigrationProposalProposed,
+	// MigrationProposalHeld (the migration needs a review by Pantech before it
+	// can be applied), MigrationProposalFailed, MigrationProposalApplied.
+	Status string `json:"status"`
+	// Why a failed proposal stopped: `round_limit`, `time_limit`,
+	// `model_unavailable`, `invalid_proposal` or `interrupted`; nil otherwise.
+	FailureCode *string `json:"failure_code"`
+	// The model that made the proposal.
+	Model string `json:"model"`
+	// Pantech's safety verdict on the source estate when the proposal was
+	// made. One of: safe, review, high, unknown.
+	SafetyLevel  string `json:"safety_level"`
+	Rounds       int    `json:"rounds"`
+	InputTokens  int    `json:"input_tokens"`
+	OutputTokens int    `json:"output_tokens"`
+	// The validated proposal; nil while running or after a failure.
+	Proposal    *MigrationProposalPlan `json:"proposal"`
+	CreatedAt   time.Time              `json:"created_at"`
+	CompletedAt *time.Time             `json:"completed_at"`
+	AppliedAt   *time.Time             `json:"applied_at"`
+}
+
+// MigrationProposalPlan is what a proposal proposes.
+type MigrationProposalPlan struct {
+	Items []MigrationProposalItem `json:"items"`
+	// A plain-language safety summary.
+	SafetySummary     string   `json:"safety_summary"`
+	Risks             []string `json:"risks"`
+	CustomerQuestions []string `json:"customer_questions"`
+	// Sum of the items' savings, minor units of Currency.
+	TotalMonthlySavingMinor int64 `json:"total_monthly_saving_minor"`
+	// One of: USD.
+	Currency string `json:"currency"`
+}
+
+// MigrationProposalItem is what a proposal proposes for one migration item.
+type MigrationProposalItem struct {
+	// The migration item's key.
+	ItemKey string `json:"item_key"`
+	// One of MigrationProposalMove, MigrationProposalLeaveBehind.
+	Action string `json:"action"`
+	// An active Pantech plan for a moved server or database; nil otherwise.
+	PantechPlanSlug *string `json:"pantech_plan_slug"`
+	// Move order, 1 first; 0 for an item left behind.
+	Wave         int    `json:"wave"`
+	DowntimeNote string `json:"downtime_note"`
+	// List price at the source minus the Pantech plan's price (the whole list
+	// price for an item left behind), USD minor units a month; 0 when either
+	// price is unknown, negative when Pantech costs more.
+	MonthlySavingMinor int64 `json:"monthly_saving_minor"`
 }
 
 // CreateMigrationRequest is the API's create migration request object.
