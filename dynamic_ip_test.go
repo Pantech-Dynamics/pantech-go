@@ -252,7 +252,7 @@ func TestInstancesCreateWithDynamicIP(t *testing.T) {
 func TestListImagesSaysWhereTheAgentAndDynamicIPAre(t *testing.T) {
 	rec := newRecorder(t, ok(`{"data":[
 {"id":"img_1","slug":"ubuntu-24-04","name":"Ubuntu","version":"24.04","zones":["af-abj-1"],"agent_supported":true,"agent_zones":["af-abj-1"],"dynamic_ip_zones":["af-abj-1"]},
-{"id":"img_2","slug":"rocky-linux-8","name":"Rocky Linux","version":"8","zones":["af-abj-1"],"agent_supported":true,"agent_zones":["af-abj-1"],"dynamic_ip_zones":[]},
+{"id":"img_2","slug":"rocky-8","name":"Rocky Linux","version":"8","zones":["af-abj-1"],"agent_supported":true,"agent_zones":["af-abj-1"],"dynamic_ip_zones":[]},
 {"id":"img_3","slug":"debian-11","name":"Debian","version":"11","zones":["af-abj-1"]}
 ],"next_cursor":null}`))
 	images, err := newTestClientAt(t, rec.srv.URL).Catalog.ListImages(context.Background())
