@@ -18,7 +18,8 @@ publishes a GitHub release with that section as its notes.
   network and the busiest programs by name, as `InstanceActivity`.
 - `examples/right-size` prints every running instance's cost and whether its plan fits.
 - `Image.AgentSupported`, `AgentZones` and `DynamicIPZones`: where an instance from the image can have the Pantech agent
-  and where it can have a Dynamic IP. Rocky Linux 8 and openSUSE Leap 15.5 take the agent but no Dynamic IP.
+  and where it can have a Dynamic IP, which fewer images offer: Ubuntu 24.04 and 26.04, Debian 12, Rocky Linux 9 and, in
+  some zones, Windows Server.
 - `CreateInstanceRequest.AgentEnabled` installs the Pantech agent when the instance first boots.
 
 ### Changed

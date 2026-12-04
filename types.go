@@ -964,7 +964,7 @@ type Image struct {
 	AgentSupported bool `json:"agent_supported"`
 	// The zones where `agent_enabled` can be set when creating an instance from this image. Compare with the `Zone` of the placement your instance goes to in `GET /public/v1/regions`.
 	AgentZones []string `json:"agent_zones"`
-	// The zones where a Dynamic IP can be set when creating an instance from this image: the same as `AgentZones`, and empty for an image the agent runs on that cannot route one (Rocky Linux 8 and openSUSE Leap 15.5).
+	// The zones where a Dynamic IP can be set when creating an instance from this image: the same as `AgentZones`, and empty for an image the agent runs on that it is not offered on (Ubuntu 20.04 and 22.04, CentOS Stream 9 and 10, Rocky Linux 8 and openSUSE Leap 15.5).
 	DynamicIPZones []string `json:"dynamic_ip_zones"`
 }
 
