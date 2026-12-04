@@ -69,7 +69,9 @@ type CreateInstanceRequest struct {
 	SecurityGroupID *string `json:"security_group_id,omitempty"`
 	// Your own labels, as string keys and values.
 	Tags *map[string]string `json:"tags,omitempty"`
-	// Turn on Dynamic IP once the instance runs.
+	// Install the Pantech agent when the instance first boots. Needs an image whose `AgentZones` include the zone the instance goes to.
+	AgentEnabled *bool `json:"agent_enabled,omitempty"`
+	// Turn on Dynamic IP once the instance runs. Needs an image whose `DynamicIPZones` include the zone the instance goes to.
 	DynamicIP *CreateInstanceDynamicIP `json:"address_rotation,omitempty"`
 }
 
@@ -958,6 +960,12 @@ type Image struct {
 	Encrypted bool `json:"encrypted"`
 	// On an encrypted image, the slug of the plain image it is the encrypted version of (e.g. `ubuntu-24-04` for `ubuntu-24-04-encrypted`); null otherwise.
 	EncryptedVariantOf *string `json:"encrypted_variant_of"`
+	// Whether `agent_enabled` can be set when creating an instance from this image, in every zone it runs in. False for Windows Server: use `AgentZones`.
+	AgentSupported bool `json:"agent_supported"`
+	// The zones where `agent_enabled` can be set when creating an instance from this image. Compare with the `Zone` of the placement your instance goes to in `GET /public/v1/regions`.
+	AgentZones []string `json:"agent_zones"`
+	// The zones where a Dynamic IP can be set when creating an instance from this image: the same as `AgentZones`, and empty for an image the agent runs on that cannot route one (Rocky Linux 8 and openSUSE Leap 15.5).
+	DynamicIPZones []string `json:"dynamic_ip_zones"`
 }
 
 // InstanceSpec is the API's instance spec object.

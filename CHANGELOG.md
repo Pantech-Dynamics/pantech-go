@@ -17,6 +17,9 @@ publishes a GitHub release with that section as its notes.
 - `Instances.GetActivity` (`GET /instances/{instance_id}/activity`): what uses an instance now: CPU, memory, disk,
   network and the busiest programs by name, as `InstanceActivity`.
 - `examples/right-size` prints every running instance's cost and whether its plan fits.
+- `Image.AgentSupported`, `AgentZones` and `DynamicIPZones`: where an instance from the image can have the Pantech agent
+  and where it can have a Dynamic IP. Rocky Linux 8 and openSUSE Leap 15.5 take the agent but no Dynamic IP.
+- `CreateInstanceRequest.AgentEnabled` installs the Pantech agent when the instance first boots.
 
 ### Changed
 

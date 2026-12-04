@@ -201,6 +201,10 @@ dip, err = c.Instances.RotateDynamicIP(ctx, "vm_…")
 dip, err = c.Instances.DisableDynamicIP(ctx, "vm_…")
 ```
 
+The image decides where an instance can have one: `DynamicIPZones` of `c.Catalog.ListImages` lists the
+zones, and `AgentZones` those where it can have the Pantech agent (`AgentEnabled` at creation). Some
+images take the agent but no Dynamic IP.
+
 ## SSH and RDP access
 
 `c.Instances.GetAccess` says who connected to an instance's SSH (22) and RDP (3389) ports over
