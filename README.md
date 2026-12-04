@@ -220,10 +220,10 @@ if acc.Available {
 
 ## Cost, size and activity
 
-`c.Instances.GetSizing` says what an instance costs a month and so far this billing period (before VAT), how much of its
-plan it uses, and whether the plan is the right size (`Verdict`). `Suggestion` is a plan that fits
-better, or nil; nothing changes until you act on it yourself. An instance measured for less than a
-day answers `not_enough_data`.
+`c.Instances.GetSizing` says what an instance costs a month and so far this billing period (before
+VAT), how much of its plan it uses, and whether the plan is the right size (`Verdict`). `Suggestion`
+is a plan that fits better, or nil; nothing changes until you act on it yourself. `not_enough_data`
+means it cannot be judged yet, for example in its first day; `Reason` says why.
 
 ```go
 s, err := c.Instances.GetSizing(ctx, "vm_…")

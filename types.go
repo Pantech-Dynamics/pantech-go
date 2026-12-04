@@ -1020,9 +1020,11 @@ type InstanceInsightPlan struct {
 
 // Verdicts of InstanceSizing.
 const (
-	InstanceSizeRight         = "right_size"
-	InstanceSizeTooSmall      = "too_small"
-	InstanceSizeTooBig        = "too_big"
+	InstanceSizeRight    = "right_size"
+	InstanceSizeTooSmall = "too_small"
+	InstanceSizeTooBig   = "too_big"
+	// Less than 24 hours of measurements, memory not measured inside the
+	// instance, or no prices to compare right now: Reason says which.
 	InstanceSizeNotEnoughData = "not_enough_data"
 )
 
