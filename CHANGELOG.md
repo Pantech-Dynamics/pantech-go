@@ -7,6 +7,25 @@ publishes a GitHub release with that section as its notes.
 
 ## Unreleased
 
+## v0.13.0 — 2026-12-04
+
+### Added
+
+- `Instances.GetSizing` (`GET /instances/{instance_id}/sizing`): what an instance costs a month and so far this month,
+  how much of its plan it uses, whether the plan fits, and a better-fitting plan when there is one, as
+  `InstanceSizing`, with the `InstanceSize*` verdicts.
+- `Instances.GetActivity` (`GET /instances/{instance_id}/activity`): what uses an instance now: CPU, memory, disk,
+  network and the busiest programs by name, as `InstanceActivity`.
+- `examples/right-size` prints every running instance's cost and whether its plan fits.
+- `Image.AgentSupported`, `AgentZones` and `DynamicIPZones`: where an instance from the image can have the Pantech agent
+  and where it can have a Dynamic IP, which fewer images offer: Ubuntu 24.04 and 26.04, Debian 12, Rocky Linux 9 and, in
+  some zones, Windows Server.
+- `CreateInstanceRequest.AgentEnabled` installs the Pantech agent when the instance first boots.
+
+### Changed
+
+- `testdata/public-api.yaml` follows the current public API spec.
+
 ## v0.12.0 — 2026-12-01
 
 ### Added

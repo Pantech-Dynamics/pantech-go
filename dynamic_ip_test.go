@@ -246,3 +246,45 @@ func TestInstancesCreateWithDynamicIP(t *testing.T) {
 		t.Fatalf("address_rotation should be omitted when nil: %s", rec.bodies[1])
 	}
 }
+
+// Where the agent runs and where a Dynamic IP can be routed are two lists: an
+// image can have the first and not the second.
+func TestListImagesSaysWhereTheAgentAndDynamicIPAre(t *testing.T) {
+	rec := newRecorder(t, ok(`{"data":[
+{"id":"img_1","slug":"ubuntu-24-04","name":"Ubuntu","version":"24.04","zones":["af-abj-1"],"agent_supported":true,"agent_zones":["af-abj-1"],"dynamic_ip_zones":["af-abj-1"]},
+{"id":"img_2","slug":"rocky-8","name":"Rocky Linux","version":"8","zones":["af-abj-1"],"agent_supported":true,"agent_zones":["af-abj-1"],"dynamic_ip_zones":[]},
+{"id":"img_3","slug":"debian-11","name":"Debian","version":"11","zones":["af-abj-1"]}
+],"next_cursor":null}`))
+	images, err := newTestClientAt(t, rec.srv.URL).Catalog.ListImages(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []struct {
+		agent     bool
+		agentIn   int
+		dynamicIn int
+	}{{true, 1, 1}, {true, 1, 0}, {false, 0, 0}} {
+		img := images[i]
+		if img.AgentSupported != want.agent || len(img.AgentZones) != want.agentIn || len(img.DynamicIPZones) != want.dynamicIn {
+			t.Errorf("%s: %+v", img.Slug, img)
+		}
+	}
+}
+
+func TestCreateInstanceSendsAgentEnabledOnlyWhenSet(t *testing.T) {
+	for want, req := range map[string]CreateInstanceRequest{
+		"true": {Name: "a", AgentEnabled: Ptr(true)}, "": {Name: "a"},
+	} {
+		b, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body map[string]json.RawMessage
+		if err := json.Unmarshal(b, &body); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(body["agent_enabled"]); got != want {
+			t.Errorf("agent_enabled = %q, want %q", got, want)
+		}
+	}
+}
