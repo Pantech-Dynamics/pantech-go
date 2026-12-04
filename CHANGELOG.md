@@ -7,6 +7,21 @@ publishes a GitHub release with that section as its notes.
 
 ## Unreleased
 
+## v0.13.0 — 2026-12-04
+
+### Added
+
+- `Instances.GetSizing` (`GET /instances/{instance_id}/sizing`): what an instance costs a month and so far this month,
+  how much of its plan it uses, whether the plan fits, and a better-fitting plan when there is one, as
+  `InstanceSizing`, with the `InstanceSize*` verdicts.
+- `Instances.GetActivity` (`GET /instances/{instance_id}/activity`): what uses an instance now: CPU, memory, disk,
+  network and the busiest programs by name, as `InstanceActivity`.
+- `examples/right-size` prints every running instance's cost and whether its plan fits.
+
+### Changed
+
+- `testdata/public-api.yaml` follows the current public API spec.
+
 ## v0.12.0 — 2026-12-01
 
 ### Added

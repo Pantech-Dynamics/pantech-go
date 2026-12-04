@@ -66,6 +66,8 @@ var operationMethods = map[string]any{
 	"createInstance":                    (*InstancesService).Create,
 	"getInstance":                       (*InstancesService).Get,
 	"getInstanceAccess":                 (*InstancesService).GetAccess,
+	"getInstanceSizing":                 (*InstancesService).GetSizing,
+	"getInstanceActivity":               (*InstancesService).GetActivity,
 	"deleteInstance":                    (*InstancesService).Delete,
 	"startInstance":                     (*InstancesService).Start,
 	"stopInstance":                      (*InstancesService).Stop,

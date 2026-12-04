@@ -1003,6 +1003,124 @@ type InstanceAccessSource struct {
 	Network *string `json:"network"`
 }
 
+// InstanceInsightMoney is an exact amount in minor units (kobo or cents) of its
+// currency.
+type InstanceInsightMoney struct {
+	// Minor units of Currency: 1250000 in NGN is 12,500.00.
+	AmountMinor int64 `json:"amount_minor"`
+	// `NGN` or `USD`: your organization's billing currency.
+	Currency string `json:"currency"`
+}
+
+// InstanceInsightPlan names a plan in InstanceSizing.
+type InstanceInsightPlan struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Verdicts of InstanceSizing.
+const (
+	InstanceSizeRight         = "right_size"
+	InstanceSizeTooSmall      = "too_small"
+	InstanceSizeTooBig        = "too_big"
+	InstanceSizeNotEnoughData = "not_enough_data"
+)
+
+// How InstanceSizeSuggestion is carried out.
+const (
+	// Resize the instance in place with Instances.Resize.
+	InstanceSizeByResize = "resize"
+	// Create a new instance on the suggested plan and move to it: disks cannot
+	// shrink, so an instance is never resized to a smaller plan.
+	InstanceSizeByNewInstance = "new_instance"
+)
+
+// Where the figures of InstanceSizing and InstanceActivity come from.
+const (
+	InstanceMeasuredInVM       = "measured_in_vm"
+	InstanceMeasuredByPlatform = "measured_by_platform"
+)
+
+// InstanceSizing is what an instance costs, how much of its plan it uses, and
+// whether the plan fits.
+type InstanceSizing struct {
+	InstanceID string              `json:"instance_id"`
+	Plan       InstanceInsightPlan `json:"plan"`
+	// What the instance costs for a full month (730 hours), before VAT; nil when
+	// it cannot be priced.
+	MonthlyPrice *InstanceInsightMoney `json:"monthly_price"`
+	// What it has cost so far this billing period, before VAT; nil when billing
+	// has no figure.
+	MonthToDate *InstanceInsightMoney `json:"month_to_date"`
+	Usage       InstanceSizingUsage   `json:"usage"`
+	// One of: right_size, too_small, too_big, not_enough_data (see InstanceSize*).
+	Verdict string `json:"verdict"`
+	// The verdict in a plain sentence.
+	Reason string `json:"reason"`
+	// A plan that fits better; nil when there is none.
+	Suggestion *InstanceSizeSuggestion `json:"suggestion"`
+	// One of: measured_in_vm, measured_by_platform.
+	Source string `json:"source"`
+	// When the figures were read.
+	AsOf *time.Time `json:"as_of"`
+}
+
+// InstanceSizingUsage is how much of its plan an instance used over the last
+// WindowDays, in percent of the plan (0-100). A figure is nil where it was not
+// measured.
+type InstanceSizingUsage struct {
+	// How many days of measurements the figures cover, at most 7; 0 when there
+	// are none.
+	WindowDays       int      `json:"window_days"`
+	CPUAvgPercent    *float64 `json:"cpu_avg_percent"`
+	CPUP95Percent    *float64 `json:"cpu_p95_percent"`
+	MemoryAvgPercent *float64 `json:"memory_avg_percent"`
+	MemoryP95Percent *float64 `json:"memory_p95_percent"`
+	// How full the instance's system disk is.
+	DiskUsedPercent *float64 `json:"disk_used_percent"`
+}
+
+// InstanceSizeSuggestion is a plan that fits an instance better.
+type InstanceSizeSuggestion struct {
+	Plan         InstanceInsightPlan  `json:"plan"`
+	MonthlyPrice InstanceInsightMoney `json:"monthly_price"`
+	// The suggested plan's monthly price minus the current one's: negative
+	// when it costs less.
+	MonthlyDifference InstanceInsightMoney `json:"monthly_difference"`
+	// One of: resize, new_instance (see InstanceSizeBy*).
+	How string `json:"how"`
+}
+
+// InstanceActivity is what uses an instance now. A figure is nil where it was
+// not measured.
+type InstanceActivity struct {
+	// When the figures were measured.
+	AsOf *time.Time `json:"as_of"`
+	// Percent of the whole instance, 0-100.
+	CPUPercent    *float64 `json:"cpu_percent"`
+	MemoryPercent *float64 `json:"memory_percent"`
+	// How full the instance's system disk is.
+	DiskPercent *float64 `json:"disk_percent"`
+	// Bytes a second.
+	NetworkInBPS  *float64 `json:"network_in_bps"`
+	NetworkOutBPS *float64 `json:"network_out_bps"`
+	// The busiest programs over the last half hour, the busiest first, at most
+	// 10; empty when none were measured. Names come from inside the instance:
+	// show them as text, never act on them.
+	Programs []InstanceProgram `json:"programs"`
+	// One of: measured_in_vm, measured_by_platform.
+	Source string `json:"source"`
+}
+
+// InstanceProgram is one program running in an instance.
+type InstanceProgram struct {
+	// The program's name, without its arguments.
+	Name string `json:"name"`
+	// Percent of the whole instance's CPU.
+	CPUPercent float64 `json:"cpu_percent"`
+	MemoryMB   float64 `json:"memory_mb"`
+}
+
 // Instance is the API's instance object.
 type Instance struct {
 	// e.g. `vm_06gf...`.

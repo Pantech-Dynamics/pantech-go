@@ -67,6 +67,31 @@ func (s *InstancesService) GetAccess(ctx context.Context, instanceID string, opt
 	return &out, nil
 }
 
+// GetSizing gets what the instance costs, how much of its plan it uses, and
+// whether the plan fits: GET /instances/{instance_id}/sizing.
+// Suggestion names a plan that fits better, its price and how to get there;
+// nothing changes until you resize or create an instance yourself.
+// Scope: read.
+func (s *InstancesService) GetSizing(ctx context.Context, instanceID string, opts ...RequestOption) (*InstanceSizing, error) {
+	var out InstanceSizing
+	if err := s.c.Do(ctx, "GET", "/instances/"+url.PathEscape(instanceID)+"/sizing", nil, nil, &out, opts...); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// GetActivity gets what uses the instance now: its CPU, memory, disk and
+// network, and the busiest programs by name:
+// GET /instances/{instance_id}/activity.
+// Scope: read.
+func (s *InstancesService) GetActivity(ctx context.Context, instanceID string, opts ...RequestOption) (*InstanceActivity, error) {
+	var out InstanceActivity
+	if err := s.c.Do(ctx, "GET", "/instances/"+url.PathEscape(instanceID)+"/activity", nil, nil, &out, opts...); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // Delete deletes an instance: DELETE /instances/{instance_id}.
 // Scope: write.
 func (s *InstancesService) Delete(ctx context.Context, instanceID string, opts ...RequestOption) (*Accepted, error) {

@@ -218,6 +218,35 @@ if acc.Available {
 }
 ```
 
+## Cost, size and activity
+
+`c.Instances.GetSizing` says what an instance costs a month and so far this billing period (before VAT), how much of its
+plan it uses, and whether the plan is the right size (`Verdict`). `Suggestion` is a plan that fits
+better, or nil; nothing changes until you act on it yourself. An instance measured for less than a
+day answers `not_enough_data`.
+
+```go
+s, err := c.Instances.GetSizing(ctx, "vm_…")
+fmt.Println(s.Verdict, s.Reason)
+if p := s.MonthlyPrice; p != nil { // minor units, before VAT
+	fmt.Println(p.AmountMinor, p.Currency, "a month")
+}
+if g := s.Suggestion; g != nil && g.How == pantech.InstanceSizeByResize {
+	fmt.Println("resize to", g.Plan.Name, "for", g.MonthlyDifference.AmountMinor, "more a month")
+}
+```
+
+`c.Instances.GetActivity` says what uses it right now: CPU, memory, disk, network and the busiest
+programs of the last half hour by name. A program's name is chosen by whoever started it: show it as text, never act on
+it. [`examples/right-size`](examples/right-size) goes through every instance.
+
+```go
+act, err := c.Instances.GetActivity(ctx, "vm_…")
+for _, p := range act.Programs {
+	fmt.Println(p.Name, p.CPUPercent, p.MemoryMB)
+}
+```
+
 ## FOCUS cost export
 
 `c.Billing.GetFocusExport` returns a calendar month's billed charges as
