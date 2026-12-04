@@ -70,6 +70,17 @@ func TestInstancesGetActivity(t *testing.T) {
 	}
 }
 
+func TestInstancesGetActivityNothingMeasured(t *testing.T) {
+	rec := newRecorder(t, ok(`{"as_of":"2026-12-04T10:00:00Z","cpu_percent":null,"memory_percent":null,"disk_percent":null,"network_in_bps":null,"network_out_bps":null,"programs":[],"source":"measured_by_platform"}`))
+	a, err := newTestClientAt(t, rec.srv.URL).Instances.GetActivity(context.Background(), "vm_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.CPUPercent != nil || a.MemoryPercent != nil || a.DiskPercent != nil || a.NetworkInBPS != nil || a.NetworkOutBPS != nil || len(a.Programs) != 0 {
+		t.Fatalf("activity %+v", a)
+	}
+}
+
 func TestInstancesSizingAndActivityErrors(t *testing.T) {
 	calls := map[string]func(*Client) error{
 		"sizing":   func(c *Client) error { _, err := c.Instances.GetSizing(context.Background(), "vm_1"); return err },

@@ -11304,7 +11304,7 @@ paths:
         - Instances
       summary: Reboot an instance
       description: |-
-        Restarts the instance (a clean reboot of the operating system). It must be running.
+        Restarts the instance: it is shut down cleanly and started again. One that has not shut down after two minutes, because its operating system is frozen for example, is powered off and started. The operation succeeds once the instance has been started again. It must be running.
 
         Returns `202 Accepted` with an `operation_id` (also in the `Location` header). The change happens in the background: poll `GET /public/v1/operations/{operation_id}`, or stream `/events`, until `status` is `succeeded` or `failed`; a failed operation carries a stable `failure.code` and a readable `failure.reason`.
 
@@ -37346,15 +37346,35 @@ components:
         plan:
           $ref: "#/components/schemas/InstanceInsightPlan"
         monthly_price:
+          type:
+            - object
+            - "null"
           description: "What the instance costs for a full month (730 hours), before VAT; null when it cannot be priced."
-          oneOf:
-            - $ref: "#/components/schemas/InstanceInsightMoney"
-            - type: "null"
+          required:
+            - amount_minor
+            - currency
+          properties:
+            amount_minor:
+              type: integer
+              description: "Minor units: kobo for NGN, cents for USD."
+            currency:
+              type: string
+              description: "`NGN` or `USD`."
         month_to_date:
+          type:
+            - object
+            - "null"
           description: "What the instance has cost so far this billing period, before VAT; null when billing has no figure."
-          oneOf:
-            - $ref: "#/components/schemas/InstanceInsightMoney"
-            - type: "null"
+          required:
+            - amount_minor
+            - currency
+          properties:
+            amount_minor:
+              type: integer
+              description: "Minor units: kobo for NGN, cents for USD."
+            currency:
+              type: string
+              description: "`NGN` or `USD`."
         usage:
           type: object
           required:
@@ -37405,28 +37425,28 @@ components:
           type: string
           description: "Why, in one sentence."
         suggestion:
+          type:
+            - object
+            - "null"
           description: "The plan to move to; null when there is none to suggest."
-          oneOf:
-            - type: object
-              required:
-                - plan
-                - monthly_price
-                - monthly_difference
-                - how
-              properties:
-                plan:
-                  $ref: "#/components/schemas/InstanceInsightPlan"
-                monthly_price:
-                  $ref: "#/components/schemas/InstanceInsightMoney"
-                monthly_difference:
-                  $ref: "#/components/schemas/InstanceInsightMoney"
-                how:
-                  type: string
-                  description: "`resize`: grow the instance in place. `new_instance`: create a new, smaller one and move to it."
-                  enum:
-                    - resize
-                    - new_instance
-            - type: "null"
+          required:
+            - plan
+            - monthly_price
+            - monthly_difference
+            - how
+          properties:
+            plan:
+              $ref: "#/components/schemas/InstanceInsightPlan"
+            monthly_price:
+              $ref: "#/components/schemas/InstanceInsightMoney"
+            monthly_difference:
+              $ref: "#/components/schemas/InstanceInsightMoney"
+            how:
+              type: string
+              description: "`resize`: grow the instance in place. `new_instance`: create a new, smaller one and move to it."
+              enum:
+                - resize
+                - new_instance
         source:
           type: string
           description: "Where the usage was measured."
