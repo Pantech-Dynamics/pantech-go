@@ -1034,6 +1034,9 @@ const (
 	// Less than 24 hours of measurements, memory not measured inside the
 	// instance, or no prices to compare right now: Reason says which.
 	InstanceSizeNotEnoughData = "not_enough_data"
+	// It has done almost nothing for a week. No plan is suggested, and
+	// nothing is ever stopped for you.
+	InstanceSizeIdle = "idle"
 )
 
 // How InstanceSizeSuggestion is carried out.
@@ -1063,10 +1066,15 @@ type InstanceSizing struct {
 	// has no figure.
 	MonthToDate *InstanceInsightMoney `json:"month_to_date"`
 	Usage       InstanceSizingUsage   `json:"usage"`
-	// One of: right_size, too_small, too_big, not_enough_data (see InstanceSize*).
+	// One of: right_size, too_small, too_big, not_enough_data, idle (see
+	// InstanceSize*).
 	Verdict string `json:"verdict"`
 	// The verdict in a plain sentence.
 	Reason string `json:"reason"`
+	// True when our sizing partner's recommendation produced or agreed with
+	// this advice. The advice only ever names Pantech plans, and Reason is
+	// always Pantech's.
+	PartnerRecommendation bool `json:"partner_recommendation"`
 	// A plan that fits better; nil when there is none.
 	Suggestion *InstanceSizeSuggestion `json:"suggestion"`
 	// One of: measured_in_vm, measured_by_platform.
@@ -2853,7 +2861,8 @@ type MigrationEstimate struct {
 	// `whole_account`: the source figure is the whole cloud bill. One of: whole_account.
 	SourceScope string `json:"source_scope"`
 	// True when every planned server's source machine was priced at its
-	// provider's public on-demand list price.
+	// provider's public on-demand list price, and Pantech's monthly estimate
+	// for the same servers is lower.
 	SourceListPriced bool `json:"source_list_priced"`
 	// The planned servers' source machines at their provider's public
 	// on-demand list price, in USD cents over a 730-hour month. Nil unless
@@ -2864,7 +2873,18 @@ type MigrationEstimate struct {
 	// Planned servers with no list price (an unsupported provider or an
 	// unknown machine type); they are never estimated.
 	SourceListUnpriced int `json:"source_list_unpriced"`
+	// Why a list price that was found is not given: pantech_not_cheaper
+	// (MigrationSourceListPantechNotCheaper) when Pantech's monthly estimate
+	// for the same servers is not lower, or cannot be read right now. Nil
+	// when nothing was hidden; the server counts are given either way.
+	SourceListHiddenReason *string `json:"source_list_hidden_reason"`
 }
+
+// Why MigrationEstimate.SourceListHiddenReason hides a list price.
+const (
+	// The other cloud's price is shown only where Pantech is cheaper.
+	MigrationSourceListPantechNotCheaper = "pantech_not_cheaper"
+)
 
 // Migration is the API's migration object.
 // A plan to move what a scan found to Pantech.
