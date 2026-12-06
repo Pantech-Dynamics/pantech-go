@@ -38,6 +38,8 @@ publishes a GitHub release with that section as its notes.
 
 - `testdata/public-api.yaml` follows the current public API spec.
 - `examples/right-size` marks idle instances and partner recommendations.
+- `Client.Do` (and so every method) refuses an id of `.` or `..` before sending: `url.PathEscape` leaves dots alone, and a
+  URL parser on the way could resolve such a segment to another route.
 
 ## v0.13.0 — 2026-12-04
 

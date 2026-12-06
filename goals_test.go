@@ -315,3 +315,22 @@ func TestGoalProposalMonthlyEffectHidden(t *testing.T) {
 		t.Fatalf("monthly effect %+v, want nil", p.MonthlyEffect)
 	}
 }
+
+func TestGoalsRefuseDotSegmentIDs(t *testing.T) {
+	rec := newRecorder(t)
+	c := newTestClientAt(t, rec.srv.URL)
+	for _, id := range []string{".", ".."} {
+		if _, err := c.Goals.Get(context.Background(), id); err == nil || !strings.Contains(err.Error(), "not a valid id") {
+			t.Fatalf("Get(%q): err %v", id, err)
+		}
+		if err := c.Goals.Delete(context.Background(), id); err == nil {
+			t.Fatalf("Delete(%q) sent", id)
+		}
+		if _, err := c.Goals.ApproveProposal(context.Background(), id, 1); err == nil {
+			t.Fatalf("ApproveProposal(%q) sent", id)
+		}
+	}
+	if n := rec.count(); n != 0 {
+		t.Fatalf("%d requests sent for dot-segment ids", n)
+	}
+}

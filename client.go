@@ -302,6 +302,9 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
+	if err := checkPath(path); err != nil {
+		return err
+	}
 
 	payload, contentType, err := encodeBody(body)
 	if err != nil {
@@ -469,4 +472,20 @@ func isWrite(method string) bool {
 		return true
 	}
 	return false
+}
+
+// checkPath refuses a path with a "." or ".." segment. Ids are escaped with
+// url.PathEscape, which leaves dots alone, and a URL parser on the way may
+// resolve such a segment, so an id of ".." could otherwise send a call to
+// another route.
+func checkPath(path string) error {
+	if p, _, ok := strings.Cut(path, "?"); ok {
+		path = p
+	}
+	for _, seg := range strings.Split(path, "/") {
+		if seg == "." || seg == ".." {
+			return fmt.Errorf("pantech: %q is not a valid id: a path segment may not be %q", seg, seg)
+		}
+	}
+	return nil
 }
