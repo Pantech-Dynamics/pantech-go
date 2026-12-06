@@ -36,7 +36,14 @@ func main() {
 		if s.MonthlyPrice != nil {
 			price = money(*s.MonthlyPrice)
 		}
-		fmt.Printf("%-24s %s a month on %s: %s\n", vm.Name, price, s.Plan.Name, s.Reason)
+		marker := ""
+		if s.PartnerRecommendation {
+			marker = " (partner recommendation)"
+		}
+		fmt.Printf("%-24s %s a month on %s: %s%s\n", vm.Name, price, s.Plan.Name, s.Reason, marker)
+		if s.Verdict == pantech.InstanceSizeIdle {
+			fmt.Printf("%-24s idle for a week: nothing is stopped for you\n", "")
+		}
 		if g := s.Suggestion; g != nil {
 			how := "resize it"
 			if g.How == pantech.InstanceSizeByNewInstance {
