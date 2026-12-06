@@ -5244,3 +5244,425 @@ type UpdateBucketDomainRequest struct {
 	SPAMode         *bool   `json:"spa_mode,omitempty"`
 	CacheTTLSeconds *int    `json:"cache_ttl_seconds,omitempty"`
 }
+
+// Money is an exact amount in minor units (kobo or cents) of its currency.
+type Money struct {
+	// Minor units of Currency: 1250000 in NGN is 12,500.00.
+	AmountMinor int64 `json:"amount_minor"`
+	// `NGN` or `USD`: your organization's billing currency.
+	Currency string `json:"currency"`
+}
+
+// Kinds of ResourceMapNode. ResourceMap.Partial also names them, and
+// ResourceMapPartialTraffic.
+const (
+	ResourceMapInstance          = "instance"
+	ResourceMapVolume            = "volume"
+	ResourceMapNetwork           = "network"
+	ResourceMapSubnet            = "subnet"
+	ResourceMapPublicIP          = "public_ip"
+	ResourceMapLoadBalancer      = "load_balancer"
+	ResourceMapDatabase          = "database"
+	ResourceMapBucket            = "bucket"
+	ResourceMapKubernetesCluster = "kubernetes_cluster"
+	ResourceMapFunction          = "function"
+	// In ResourceMap.Partial only: the measured traffic edges are missing.
+	ResourceMapPartialTraffic = "traffic"
+)
+
+// Kinds of ResourceMapEdge.
+const (
+	// A volume attached to an instance.
+	ResourceMapAttachedTo = "attached_to"
+	// An instance, load balancer or Kubernetes cluster in a subnet.
+	ResourceMapInSubnet = "in_subnet"
+	// A subnet in its VPC network, or something placed in a network without
+	// a subnet.
+	ResourceMapInNetwork = "in_network"
+	// A public IP on an instance or a load balancer.
+	ResourceMapIPOf = "ip_of"
+	// A load balancer sending traffic to an instance.
+	ResourceMapTargets = "targets"
+	// A managed database in a subnet.
+	ResourceMapDatabaseNetwork = "database_network"
+	// Two of your instances exchanged data over the last 24 hours.
+	ResourceMapTraffic = "traffic"
+)
+
+// How a ResourceMapEdge is known.
+const (
+	// From the resources' own settings.
+	ResourceMapConfigured = "configured"
+	// From the traffic recorded over the last 24 hours.
+	ResourceMapMeasured = "measured"
+)
+
+// ResourceMap is everything an organization runs, what each resource has
+// cost this month, and how the resources connect.
+type ResourceMap struct {
+	// Every resource on the map, by kind and then name. Deleted ones are
+	// left out.
+	Nodes []ResourceMapNode `json:"nodes"`
+	// The links between nodes. Both ends of every edge are in Nodes.
+	Edges []ResourceMapEdge `json:"edges"`
+	// The kinds that could not be read in time and are missing from Nodes,
+	// and traffic when the measured edges are missing. Empty when the map is
+	// complete: call again for the rest.
+	Partial []string `json:"partial"`
+}
+
+// ResourceMapNode is one resource on the map.
+type ResourceMapNode struct {
+	ID string `json:"id"`
+	// One of: instance, volume, network, subnet, public_ip, load_balancer,
+	// database, bucket, kubernetes_cluster, function (see ResourceMap*).
+	Kind string `json:"kind"`
+	// The resource's name; a public IP's is its address.
+	Name string `json:"name"`
+	// The resource's state as its own endpoint reports it, such as running,
+	// stopped or active.
+	Status string `json:"status"`
+	// The zone the resource is in; nil for a bucket, which belongs to a
+	// region.
+	Zone *string `json:"zone"`
+	// What the resource has cost this calendar month so far (UTC), before
+	// VAT; nil when billing could not answer in time or the key's member may
+	// not read billing.
+	MonthlyCost *Money `json:"monthly_cost"`
+}
+
+// ResourceMapEdge links two nodes of the map.
+type ResourceMapEdge struct {
+	// A node's id.
+	From string `json:"from"`
+	// A node's id.
+	To string `json:"to"`
+	// One of: attached_to, in_subnet, in_network, ip_of, targets,
+	// database_network, traffic (see ResourceMapAttachedTo and the others).
+	Kind string `json:"kind"`
+	// One of: configured, measured (see ResourceMapConfigured,
+	// ResourceMapMeasured).
+	HowKnown string `json:"how_known"`
+	// Bytes From sent To over the last 24 hours; nil on a configured edge.
+	BytesFromTo *int64 `json:"bytes_from_to"`
+	// Bytes To sent back to From over the last 24 hours; nil on a
+	// configured edge.
+	BytesToFrom *int64 `json:"bytes_to_from"`
+}
+
+// Kinds of goal.
+const (
+	// Stop instances at a time of day and start them again.
+	GoalStopOnSchedule = "stop_on_schedule"
+	// Resize instances that really struggle; advise a smaller plan for those
+	// that are too big.
+	GoalRightsize = "rightsize"
+	// Stop instances that did almost nothing for a week.
+	GoalStopIdle = "stop_idle"
+	// Delete volumes unattached for 14 days and/or snapshots older than 30
+	// days.
+	GoalCleanupStorage = "cleanup_storage"
+)
+
+// Approval modes of a goal. A delete always needs a person, whatever the
+// mode.
+const (
+	// A person approves every change (the default).
+	GoalAskEveryChange = "ask_every_change"
+	// A schedule's stops and starts run by themselves, as the goal's creator.
+	GoalAllowLowRisk = "allow_low_risk"
+	// Every change but a delete runs by itself, as the goal's creator.
+	GoalAllowAll = "allow_all"
+)
+
+// Statuses of a goal.
+const (
+	GoalActive = "active"
+	GoalPaused = "paused"
+)
+
+// Why a goal is paused (Goal.PausedReason).
+const (
+	GoalPausedByMember = "paused_by_member"
+	// Its creator left the organization, so nothing may run as them.
+	GoalPausedCreatorNotMember = "creator_not_member"
+	// Its creator may no longer make a change it would run without asking;
+	// Goal.PausedAction names it.
+	GoalPausedCreatorLacksPermission = "creator_lacks_permission"
+)
+
+// Days of GoalSchedule.Days.
+const (
+	GoalMonday    = "mon"
+	GoalTuesday   = "tue"
+	GoalWednesday = "wed"
+	GoalThursday  = "thu"
+	GoalFriday    = "fri"
+	GoalSaturday  = "sat"
+	GoalSunday    = "sun"
+)
+
+// GoalTemplate is a goal's filled template. Which fields a kind takes is
+// fixed: Instances for every kind but cleanup_storage, Schedule only for
+// stop_on_schedule, Volumes and Snapshots only for cleanup_storage; a field
+// a kind does not take is nil or false.
+type GoalTemplate struct {
+	Instances *GoalInstances `json:"instances"`
+	Schedule  *GoalSchedule  `json:"schedule"`
+	// Propose deleting volumes unattached for 14 days.
+	Volumes bool `json:"volumes"`
+	// Propose deleting snapshots older than 30 days.
+	Snapshots bool `json:"snapshots"`
+}
+
+// GoalInstances says which instances a goal covers: exactly one of All,
+// InstanceIDs or TagKey.
+type GoalInstances struct {
+	// Every instance of the organization. Not for a schedule.
+	All bool `json:"all"`
+	// At most 100 of your instances' ids.
+	InstanceIDs []string `json:"instance_ids"`
+	// Instances carrying this tag.
+	TagKey *string `json:"tag_key"`
+	// With TagKey: only this value; any value when empty.
+	TagValue *string `json:"tag_value"`
+}
+
+// GoalSchedule is a daily stop and start.
+type GoalSchedule struct {
+	// HH:MM, 24-hour, in TimeZone.
+	StopAt string `json:"stop_at"`
+	// HH:MM, 24-hour, in TimeZone.
+	StartAt string `json:"start_at"`
+	// An IANA time zone.
+	TimeZone string `json:"time_zone"`
+	// The days it runs (see GoalMonday and the others); every day when empty.
+	Days []string `json:"days"`
+}
+
+// Input returns the template as a GoalTemplateInput, to create a goal from a
+// GoalDraft or from another goal.
+func (t GoalTemplate) Input() GoalTemplateInput {
+	var in GoalTemplateInput
+	if i := t.Instances; i != nil {
+		in.Instances = &GoalInstancesInput{InstanceIDs: append([]string(nil), i.InstanceIDs...)}
+		if i.All {
+			in.Instances.All = Ptr(true)
+		}
+		if i.TagKey != nil && *i.TagKey != "" {
+			in.Instances.TagKey = Ptr(*i.TagKey)
+			if i.TagValue != nil && *i.TagValue != "" {
+				in.Instances.TagValue = Ptr(*i.TagValue)
+			}
+		}
+	}
+	if s := t.Schedule; s != nil {
+		in.Schedule = &GoalScheduleInput{StopAt: s.StopAt, StartAt: s.StartAt, Days: append([]string(nil), s.Days...)}
+		if s.TimeZone != "" {
+			in.Schedule.TimeZone = Ptr(s.TimeZone)
+		}
+	}
+	if t.Volumes {
+		in.Volumes = Ptr(true)
+	}
+	if t.Snapshots {
+		in.Snapshots = Ptr(true)
+	}
+	return in
+}
+
+// GoalTemplateInput is a kind's template in CreateGoalRequest: see
+// Goals.Create for which fields each kind takes.
+type GoalTemplateInput struct {
+	Instances *GoalInstancesInput `json:"instances,omitempty"`
+	Schedule  *GoalScheduleInput  `json:"schedule,omitempty"`
+	// Propose deleting volumes unattached for 14 days (cleanup_storage).
+	Volumes *bool `json:"volumes,omitempty"`
+	// Propose deleting snapshots older than 30 days (cleanup_storage).
+	Snapshots *bool `json:"snapshots,omitempty"`
+}
+
+// GoalInstancesInput says which instances: exactly one of All, InstanceIDs
+// or TagKey.
+type GoalInstancesInput struct {
+	// Every instance of the organization. Not for a schedule.
+	All *bool `json:"all,omitempty"`
+	// At most 100 of your instances' ids.
+	InstanceIDs []string `json:"instance_ids,omitempty"`
+	// Instances carrying this tag, at most 128 characters.
+	TagKey *string `json:"tag_key,omitempty"`
+	// With TagKey: only this value, at most 256 characters.
+	TagValue *string `json:"tag_value,omitempty"`
+}
+
+// GoalScheduleInput is a daily stop and start.
+type GoalScheduleInput struct {
+	// HH:MM, 24-hour, such as 19:00.
+	StopAt string `json:"stop_at"`
+	// HH:MM, 24-hour, such as 07:00.
+	StartAt string `json:"start_at"`
+	// An IANA time zone; your organization's (Africa/Lagos in Nigeria, UTC
+	// elsewhere) when nil.
+	TimeZone *string `json:"time_zone,omitempty"`
+	// The days it runs (see GoalMonday and the others); every day when empty.
+	Days []string `json:"days,omitempty"`
+}
+
+// CreateGoalRequest sets a goal.
+type CreateGoalRequest struct {
+	// 1 to 100 characters, for you; it never reaches an action.
+	Name string `json:"name"`
+	// One of: stop_on_schedule, rightsize, stop_idle, cleanup_storage (see
+	// GoalStopOnSchedule and the others).
+	Kind     string            `json:"kind"`
+	Template GoalTemplateInput `json:"template"`
+	// One of: ask_every_change, allow_low_risk, allow_all (see
+	// GoalAskEveryChange and the others). ask_every_change when nil.
+	ApprovalMode *string `json:"approval_mode,omitempty"`
+}
+
+// UpdateGoalRequest pauses, resumes or changes a goal. Set one or both.
+type UpdateGoalRequest struct {
+	// active or paused (GoalActive, GoalPaused).
+	Status *string `json:"status,omitempty"`
+	// One of: ask_every_change, allow_low_risk, allow_all. Only the goal's
+	// creator can let it run changes without asking.
+	ApprovalMode *string `json:"approval_mode,omitempty"`
+}
+
+// DraftGoalRequest is a sentence to turn into a goal.
+type DraftGoalRequest struct {
+	// What you want, in one sentence, at most 500 characters.
+	Sentence string `json:"sentence"`
+}
+
+// Goal is a kind of change you want, with its filled template and approval
+// mode. Pantech evaluates it and proposes changes (GoalProposal).
+type Goal struct {
+	// goal_….
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// One of: stop_on_schedule, rightsize, stop_idle, cleanup_storage.
+	Kind     string       `json:"kind"`
+	Template GoalTemplate `json:"template"`
+	// One of: ask_every_change, allow_low_risk, allow_all.
+	ApprovalMode string `json:"approval_mode"`
+	// active or paused.
+	Status string `json:"status"`
+	// Why it is paused (see GoalPaused*); nil while active.
+	PausedReason *string `json:"paused_reason"`
+	// The permission the creator lost, for creator_lacks_permission.
+	PausedAction *string `json:"paused_action"`
+	// The member who created it; changes made without asking run as them.
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Version   int       `json:"version"`
+}
+
+// GoalDraft is a goal drafted from a sentence, for you to confirm. Nothing
+// is created until you pass CreateRequest to Goals.Create.
+type GoalDraft struct {
+	Name     string       `json:"name"`
+	Kind     string       `json:"kind"`
+	Template GoalTemplate `json:"template"`
+	// Always ask_every_change in a draft.
+	ApprovalMode string `json:"approval_mode"`
+}
+
+// CreateRequest returns the request that creates the drafted goal.
+func (d GoalDraft) CreateRequest() CreateGoalRequest {
+	req := CreateGoalRequest{Name: d.Name, Kind: d.Kind, Template: d.Template.Input()}
+	if d.ApprovalMode != "" {
+		req.ApprovalMode = Ptr(d.ApprovalMode)
+	}
+	return req
+}
+
+// Changes a GoalProposal makes.
+const (
+	GoalChangeStopInstance   = "stop_instance"
+	GoalChangeStartInstance  = "start_instance"
+	GoalChangeResizeInstance = "resize_instance"
+	// Advice: a smaller plan is a new instance only you can create. It is
+	// never approvable.
+	GoalChangeNewInstance    = "new_instance"
+	GoalChangeDeleteVolume   = "delete_volume"
+	GoalChangeDeleteSnapshot = "delete_snapshot"
+)
+
+// States of a GoalProposal.
+const (
+	// Waiting for a person.
+	GoalProposalOpen     = "open"
+	GoalProposalApproved = "approved"
+	// Its operation is under way.
+	GoalProposalRunning  = "running"
+	GoalProposalDone     = "done"
+	GoalProposalFailed   = "failed"
+	GoalProposalRejected = "rejected"
+	// Not approved within 24 hours.
+	GoalProposalExpired = "expired"
+	// The resource changed, or may no longer be touched.
+	GoalProposalStale = "stale"
+)
+
+// Risks of a GoalProposal. A delete is always high.
+const (
+	GoalRiskLow    = "low"
+	GoalRiskMedium = "medium"
+	GoalRiskHigh   = "high"
+)
+
+// GoalProposal is one change a goal proposed, shown as Current → Proposed
+// with its monthly effect and risk.
+type GoalProposal struct {
+	// gprop_….
+	ID     string `json:"id"`
+	GoalID string `json:"goal_id"`
+	// One of: stop_instance, start_instance, resize_instance, new_instance,
+	// delete_volume, delete_snapshot (see GoalChange*).
+	Change   string               `json:"change"`
+	Resource GoalProposalResource `json:"resource"`
+	// What it is now: a state (running, unattached) or a plan.
+	Current string `json:"current"`
+	// What it would be: a state (stopped, deleted) or a plan.
+	Proposed string `json:"proposed"`
+	// The plan a resize moves to, or the advice names.
+	TargetPlan *string `json:"target_plan"`
+	// What the change does to a month's bill, Pantech prices in your
+	// account's currency, before VAT; negative is a saving. Nil when it
+	// cannot be priced.
+	MonthlyEffect *Money `json:"monthly_effect"`
+	// One of: low, medium, high (see GoalRisk*).
+	Risk string `json:"risk"`
+	// One of: open, approved, running, done, failed, rejected, expired,
+	// stale (see GoalProposal*).
+	State string `json:"state"`
+	// True for an open proposal that can be approved now.
+	Approvable bool `json:"approvable"`
+	// 24 hours after it was made.
+	ExpiresAt time.Time `json:"expires_at"`
+	// Who approved or rejected it; system:goals when it was withdrawn.
+	DecidedBy *string    `json:"decided_by"`
+	DecidedAt *time.Time `json:"decided_at"`
+	// It ran without asking, as the goal's creator.
+	AutoApproved bool `json:"auto_approved"`
+	// The one operation it ran; follow it with Operations.Get.
+	OperationID *string `json:"operation_id"`
+	// Why it failed, such as not_permitted, instance_busy, resource_gone or
+	// operation_failed.
+	FailureCode *string   `json:"failure_code"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	// Pass it to Goals.ApproveProposal.
+	Version int `json:"version"`
+}
+
+// GoalProposalResource is the resource a GoalProposal changes.
+type GoalProposalResource struct {
+	// One of: instance, volume, snapshot.
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}

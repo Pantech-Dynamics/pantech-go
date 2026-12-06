@@ -83,6 +83,8 @@ type Client struct {
 	Certificates        *CertificatesService
 	ObjectStorage       *ObjectStorageService
 	Buckets             *BucketsService
+	ResourceMap         *ResourceMapService
+	Goals               *GoalsService
 	Operations          *OperationsService
 
 	baseURL    string
@@ -216,6 +218,8 @@ func NewClient(opts ...Option) (*Client, error) {
 	c.Certificates = &CertificatesService{c}
 	c.ObjectStorage = &ObjectStorageService{c}
 	c.Buckets = &BucketsService{c}
+	c.ResourceMap = &ResourceMapService{c}
+	c.Goals = &GoalsService{c}
 	c.Operations = &OperationsService{c}
 	return c, nil
 }
@@ -227,9 +231,10 @@ func (c *Client) BaseURL() string { return c.baseURL }
 type RequestOption func(*requestOptions)
 
 type requestOptions struct {
-	idempotencyKey string
-	noRetry        bool
-	headers        http.Header
+	idempotencyKey   string
+	noIdempotencyKey bool
+	noRetry          bool
+	headers          http.Header
 }
 
 // WithIdempotencyKey sends key as the Idempotency-Key instead of a new random
@@ -237,6 +242,12 @@ type requestOptions struct {
 // returns the original result for a key it has seen.
 func WithIdempotencyKey(key string) RequestOption {
 	return func(o *requestOptions) { o.idempotencyKey = key }
+}
+
+// withoutIdempotencyKey sends a write without an Idempotency-Key, for the
+// few routes that make nothing and take none, such as drafting a goal.
+func withoutIdempotencyKey() RequestOption {
+	return func(o *requestOptions) { o.noIdempotencyKey = true }
 }
 
 // WithRequestHeader sets a header on this call only. It is applied last, so it
@@ -273,8 +284,9 @@ func WithNoRetry() RequestOption {
 // raw body.
 //
 // POST, PUT, PATCH and DELETE carry an Idempotency-Key, the same one on every
-// retry. Network errors, 429 (after Retry-After), 500, 502, 503 and 504 are
-// retried with jittered backoff, except on the routes the API does not replay
+// retry; Goals.Draft, which makes nothing, sends none. Network errors, 429
+// (after Retry-After), 500, 502, 503 and 504 are retried with jittered
+// backoff, except on the routes the API does not replay
 // (creating or deleting an SSH key, opening an instance console, rotating an
 // instance's Dynamic IP, testing, deleting, rotating the secret of or
 // redelivering a webhook, and non-replaying object storage actions such as
@@ -296,7 +308,9 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 		return err
 	}
 	key := ro.idempotencyKey
-	if key == "" && isWrite(method) {
+	if ro.noIdempotencyKey {
+		key = ""
+	} else if key == "" && isWrite(method) {
 		if key, err = newIdempotencyKey(); err != nil {
 			return err
 		}

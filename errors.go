@@ -364,3 +364,32 @@ const (
 	// Billing is not answering right now: wait a few seconds, then retry (503).
 	CodeBillingUnavailable = "BILLING_UNAVAILABLE"
 )
+
+// Problem codes of goals and their proposals. Branch on them with IsCode.
+const (
+	// Goals are not available right now: try again later (503).
+	CodeGoalsUnavailable = "GOALS_UNAVAILABLE"
+	// Drafting a goal from a sentence is not available right now; everything
+	// else about goals works: choose a kind and fill in its fields (503).
+	CodeGoalPlannerUnavailable = "GOAL_PLANNER_UNAVAILABLE"
+	// The sentence could not be turned into a goal: say it another way, or
+	// choose a kind and fill in its fields (422).
+	CodeGoalDraftInvalid = "GOAL_DRAFT_INVALID"
+	// The organization already has 20 goals: delete one first (403).
+	CodeGoalLimitReached = "GOAL_LIMIT_REACHED"
+	// Only the goal's creator can let it run changes without asking (403).
+	CodeGoalModeCreatorOnly = "GOAL_MODE_CREATOR_ONLY"
+	// The resource changed since the change was proposed, or the version is
+	// not the proposal's current one: read the goal's proposals again (409).
+	CodeProposalStale = "PROPOSAL_STALE"
+	// The proposal is more than 24 hours old (409).
+	CodeProposalExpired = "PROPOSAL_EXPIRED"
+	// The proposal was already approved, rejected or closed (409).
+	CodeProposalAlreadyDecided = "PROPOSAL_ALREADY_DECIDED"
+	// The proposal is advice (new_instance) and cannot be approved; reject it
+	// to dismiss it (409).
+	CodeProposalNotApprovable = "PROPOSAL_NOT_APPROVABLE"
+	// The change is a delete and this AI app's key lacks the delete scope
+	// (403).
+	CodeInsufficientDeleteScope = "INSUFFICIENT_DELETE_SCOPE"
+)
