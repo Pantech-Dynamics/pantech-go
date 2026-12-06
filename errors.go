@@ -379,7 +379,8 @@ const (
 	CodeGoalLimitReached = "GOAL_LIMIT_REACHED"
 	// Only the goal's creator can let it run changes without asking (403).
 	CodeGoalModeCreatorOnly = "GOAL_MODE_CREATOR_ONLY"
-	// Pantech paused this goal, and only Pantech support resumes it (409).
+	// Pantech paused this goal, and only Pantech support resumes it; its
+	// proposals cannot be approved, though they can still be rejected (409).
 	CodeGoalPausedByPantech = "GOAL_PAUSED_BY_PANTECH"
 	// The resource changed since the change was proposed, or the version is
 	// not the proposal's current one: read the goal's proposals again (409).

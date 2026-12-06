@@ -323,7 +323,10 @@ at once through the resource's own operation (follow `OperationID` with `c.Opera
 member needs `goals:Approve` and the change's own permission, such as `instances:Stop`. A proposal is
 decided once: `pantech.CodeProposalStale`, `CodeProposalExpired`, `CodeProposalAlreadyDecided` and
 `CodeProposalNotApprovable` (advice, `new_instance`, which you dismiss with `RejectProposal`) say why
-an approval was refused.
+an approval was refused; `pantech.CodeGoalPausedByPantech` means Pantech paused the goal, and
+`CodeConflict` that the proposal changed while its operation was asked for (read it again).
+`MonthlyEffect` is nil when it cannot be priced or when the key's member may not read billing
+(`billing:Read`): show it as hidden, never as zero.
 
 ```go
 for p, err := range c.Goals.AllProposals(ctx, g.ID, nil) {
@@ -341,7 +344,8 @@ for p, err := range c.Goals.AllProposals(ctx, g.ID, nil) {
 ```
 
 `c.Goals.Update` pauses or resumes a goal or changes its approval mode (only its creator can let it
-run without asking), and `c.Goals.Delete` withdraws its open proposals. Access policies use
+run without asking). A goal whose `PausedReason` is `pantech.GoalPausedByPantech` is resumed only by
+Pantech support (`409 GOAL_PAUSED_BY_PANTECH`); you can still reject its proposals or delete it. And `c.Goals.Delete` withdraws its open proposals. Access policies use
 `goals:Read`, `goals:Create`, `goals:Update`, `goals:Delete` and `goals:Approve`.
 
 ## FOCUS cost export
@@ -409,7 +413,10 @@ monitoring (`CloudInstance.Usage`, nil where the source did not report it) and, 
 account's crypto-mining, backdoor and trojan findings (`CloudScan.SecurityFindings`). The plan's
 `Estimate.SourceListMonthlyMinor` prices the planned servers at their provider's public list
 price, useful where the source's own bill cannot be read. It is given only where Pantech is cheaper:
-otherwise `Estimate.SourceListHiddenReason` is `pantech_not_cheaper`. `c.Migrate.UpdateItem` excludes an item or changes its plan, size, range or role before
+otherwise `Estimate.SourceListHiddenReason` is `pantech_not_cheaper`. The same holds for the source's
+own bill: `Estimate.SourceMonthlyMinor` is nil and `Estimate.SourceBillHiddenReason` is
+`pantech_not_cheaper` when Pantech is not cheaper in the bill's currency, while `SourceKnown`,
+`SourceCurrency` and `SourceMonths` stay. `c.Migrate.UpdateItem` excludes an item or changes its plan, size, range or role before
 you export. The whole flow is in [`examples/migrate-from-aws`](examples/migrate-from-aws).
 
 ### Review and AI proposals

@@ -27,6 +27,12 @@ publishes a GitHub release with that section as its notes.
   advice, and the `InstanceSizeIdle` verdict: an instance that did almost nothing for a week, with no suggestion.
 - `MigrationEstimate.SourceListHiddenReason` (`MigrationSourceListPantechNotCheaper`): the other cloud's list price
   is given only where Pantech is cheaper.
+- `MigrationEstimate.SourceBillHiddenReason` (`MigrationSourceBillPantechNotCheaper`): the source's own bill is
+  given only where Pantech is cheaper in that bill's currency; otherwise `SourceMonthlyMinor` is nil.
+- `GoalPausedByPantech`, the paused reason of a goal Pantech paused: only Pantech support resumes it, and
+  approving its proposals is 409 `GOAL_PAUSED_BY_PANTECH`. Approving a proposal that changed while its operation was
+  asked for is 409 `CONFLICT` (`CodeConflict`).
+- `GoalProposal.MonthlyEffect` is nil when the key's member may not read billing (`billing:Read`).
 
 ### Changed
 

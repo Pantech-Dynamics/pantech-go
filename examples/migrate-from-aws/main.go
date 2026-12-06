@@ -130,6 +130,8 @@ func main() {
 		}
 		if e.SourceKnown && e.SourceMonthlyMinor != nil {
 			fmt.Printf("AWS: %s a month, the whole bill averaged over %d months\n", money(*e.SourceMonthlyMinor, deref(e.SourceCurrency)), e.SourceMonths)
+		} else if e.SourceBillHiddenReason != nil {
+			fmt.Println("AWS: the bill was read; it is shown only where Pantech is cheaper")
 		}
 		if e.SourceListPriced && e.SourceListMonthlyMinor != nil {
 			fmt.Printf("AWS list price of the planned servers: %s a month (%d servers)\n", money(*e.SourceListMonthlyMinor, "USD"), e.SourceListServers)

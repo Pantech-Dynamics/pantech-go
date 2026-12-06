@@ -26145,6 +26145,8 @@ paths:
             `PROPOSAL_EXPIRED`: the proposal is more than 24 hours old.
             `PROPOSAL_ALREADY_DECIDED`: the proposal was already approved, rejected or closed.
             `PROPOSAL_NOT_APPROVABLE`: the proposal is advice (`new_instance`).
+            `GOAL_PAUSED_BY_PANTECH`: Pantech paused this proposal's goal, so nothing of it runs. Contact support; you can still reject the proposal or delete the goal.
+            `CONFLICT`: the proposal changed while its operation was asked for. Read it again.
             `IDEMPOTENCY_CONFLICT`: the `Idempotency-Key` was used for a different request.
           content:
             "application/problem+json":
@@ -26174,7 +26176,7 @@ paths:
         - Goals
       summary: Reject a proposal
       description: |-
-        Closes an open proposal without running it; advice is dismissed this way. It needs what approving it would: `goals:Approve` and the change's own permission on the resource. A rejected change for the same resource is not proposed again until the resource changes, or a week has passed.
+        Closes an open proposal without running it; advice is dismissed this way. It needs what approving it would: `goals:Approve` and the change's own permission on the resource. A rejected change for the same resource is not proposed again that week; a stop or a resize is proposed at most once a week for an instance, whatever it does meanwhile, and other changes come back sooner only when the resource itself changed.
 
         **Idempotency:** a retry with the same `Idempotency-Key` returns what the first request did. The same key with a different request returns `409 IDEMPOTENCY_CONFLICT`.
 
@@ -39510,7 +39512,7 @@ components:
           type:
             - object
             - "null"
-          description: "What the change does to a month's bill, Pantech prices in your account's currency, before VAT; negative is a saving. Null when it cannot be priced."
+          description: "What the change does to a month's bill, Pantech prices in your account's currency, before VAT; negative is a saving. Null when it cannot be priced, or when the key's member may not read billing (`billing:Read`)."
           required:
             - amount_minor
             - currency
@@ -43537,6 +43539,7 @@ components:
         - source_list_servers
         - source_list_unpriced
         - source_list_hidden_reason
+        - source_bill_hidden_reason
       properties:
         currency:
           type: string
@@ -43596,6 +43599,14 @@ components:
             - pantech_not_cheaper
             - null
           description: "Why a list price that was found is not given: `pantech_not_cheaper` when Pantech's monthly estimate for the same servers is not lower, or cannot be read right now. The other cloud's price is shown only where Pantech is cheaper. Null when nothing was hidden; the server counts are given either way."
+        source_bill_hidden_reason:
+          type:
+            - string
+            - "null"
+          enum:
+            - pantech_not_cheaper
+            - null
+          description: "Why the source's bill, read from the customer's cloud, is not given: `pantech_not_cheaper` when Pantech's monthly estimate, priced by billing in the bill's own currency, is not lower, or cannot be priced in that currency right now. Then source_monthly_minor is null; source_known, source_currency and source_months stay. The other cloud's figure is shown only where Pantech is cheaper. Null when nothing was hidden."
     MigrationSummary:
       type: object
       required:

@@ -164,7 +164,7 @@ func TestMigrationReviewFieldsAndReviewErrors(t *testing.T) {
 "summary":{"planned":1,"excluded":0,"unsupported":0,"by_kind":{"instance":1}},
 "estimate":{"currency":"USD","pantech_priced":true,"pantech_monthly_minor":2000,"covers":["servers"],"not_covered":[],
 "source_known":false,"source_monthly_minor":null,"source_currency":null,"source_months":0,"source_scope":"whole_account",
-"source_list_priced":true,"source_list_monthly_minor":6074,"source_list_servers":1,"source_list_unpriced":0,"source_list_hidden_reason":null},
+"source_list_priced":true,"source_list_monthly_minor":6074,"source_list_servers":1,"source_list_unpriced":0,"source_list_hidden_reason":null,"source_bill_hidden_reason":null},
 "items":[],"created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:00:00Z",
 "risk_level":"review","risk_reasons":[{"code":"gpu_instances","message":"The plan includes GPU or accelerator servers.","count":2}],
 "review_status":"pending"}`),
@@ -183,7 +183,7 @@ func TestMigrationReviewFieldsAndReviewErrors(t *testing.T) {
 		t.Fatalf("reasons %+v", m.RiskReasons)
 	}
 	e := m.Estimate
-	if !e.SourceListPriced || e.SourceListMonthlyMinor == nil || *e.SourceListMonthlyMinor != 6074 || e.SourceListServers != 1 || e.SourceListUnpriced != 0 || e.SourceListHiddenReason != nil {
+	if !e.SourceListPriced || e.SourceListMonthlyMinor == nil || *e.SourceListMonthlyMinor != 6074 || e.SourceListServers != 1 || e.SourceListUnpriced != 0 || e.SourceListHiddenReason != nil || e.SourceBillHiddenReason != nil {
 		t.Fatalf("estimate %+v", e)
 	}
 	_, err = c.Migrate.StartServerCopy(context.Background(), "mig_1", StartServerCopyRequest{ItemKey: "instance:us-east-1:i-1"})
@@ -201,6 +201,21 @@ func TestMigrationEstimateListPriceHidden(t *testing.T) {
 		t.Fatal(err)
 	}
 	if e.SourceListPriced || e.SourceListMonthlyMinor != nil || e.SourceListServers != 2 || e.SourceListHiddenReason == nil || *e.SourceListHiddenReason != MigrationSourceListPantechNotCheaper {
+		t.Fatalf("estimate %+v", e)
+	}
+}
+
+func TestMigrationEstimateSourceBillHidden(t *testing.T) {
+	var e MigrationEstimate
+	err := json.Unmarshal([]byte(`{"currency":"USD","pantech_priced":true,"pantech_monthly_minor":9000,"covers":["servers"],"not_covered":[],
+"source_known":true,"source_monthly_minor":null,"source_currency":"USD","source_months":3,"source_scope":"whole_account",
+"source_list_priced":false,"source_list_monthly_minor":null,"source_list_servers":0,"source_list_unpriced":0,"source_list_hidden_reason":null,
+"source_bill_hidden_reason":"pantech_not_cheaper"}`), &e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e.SourceKnown || e.SourceMonthlyMinor != nil || e.SourceCurrency == nil || *e.SourceCurrency != "USD" || e.SourceMonths != 3 ||
+		e.SourceBillHiddenReason == nil || *e.SourceBillHiddenReason != MigrationSourceBillPantechNotCheaper {
 		t.Fatalf("estimate %+v", e)
 	}
 }

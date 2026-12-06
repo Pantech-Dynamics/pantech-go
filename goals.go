@@ -82,7 +82,9 @@ func (s *GoalsService) Get(ctx context.Context, goalID string, opts ...RequestOp
 // Update pauses (Status paused) or resumes (Status active) a goal, or changes
 // its approval mode: PATCH /goals/{goal_id}. Only the goal's creator can let
 // it run changes without asking (403 GOAL_MODE_CREATOR_ONLY); anyone who may
-// update it can set it back to ask_every_change. The key's member needs
+// update it can set it back to ask_every_change. A goal Pantech paused
+// (PausedReason GoalPausedByPantech) is resumed only by Pantech support:
+// resuming it is 409 GOAL_PAUSED_BY_PANTECH. The key's member needs
 // goals:Update.
 // Scope: write.
 func (s *GoalsService) Update(ctx context.Context, goalID string, req UpdateGoalRequest, opts ...RequestOption) (*Goal, error) {
@@ -138,7 +140,10 @@ func (s *GoalsService) AllProposals(ctx context.Context, goalID string, params *
 // resource. A proposal is approved once: another version, or a resource that
 // changed, is 409 PROPOSAL_STALE; one past its 24 hours 409
 // PROPOSAL_EXPIRED; one already decided 409 PROPOSAL_ALREADY_DECIDED; advice
-// 409 PROPOSAL_NOT_APPROVABLE.
+// 409 PROPOSAL_NOT_APPROVABLE. A goal Pantech paused is 409
+// GOAL_PAUSED_BY_PANTECH: nothing of it runs, though its proposals can still
+// be rejected. 409 CONFLICT means the proposal changed while its operation
+// was asked for: read it again.
 // Scope: write.
 func (s *GoalsService) ApproveProposal(ctx context.Context, proposalID string, version int, opts ...RequestOption) (*GoalProposal, error) {
 	var out GoalProposal
@@ -154,7 +159,9 @@ func (s *GoalsService) ApproveProposal(ctx context.Context, proposalID string, v
 // RejectProposal closes an open proposal without running it; advice is
 // dismissed this way: POST /goal-proposals/{proposal_id}/reject. It needs what
 // approving it would. A rejected change for the same resource is not proposed
-// again until the resource changes, or a week has passed.
+// again that week; a stop or a resize is proposed at most once a week for an
+// instance, whatever it does meanwhile, and other changes come back sooner
+// only when the resource itself changed.
 // Scope: write.
 func (s *GoalsService) RejectProposal(ctx context.Context, proposalID string, opts ...RequestOption) (*GoalProposal, error) {
 	var out GoalProposal

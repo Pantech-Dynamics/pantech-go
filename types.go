@@ -2853,11 +2853,13 @@ type MigrationEstimate struct {
 	// What the Pantech price includes: servers, volumes, networks.
 	Covers []string `json:"covers"`
 	// Planned items the price leaves out, e.g. databases.
-	NotCovered         []string `json:"not_covered"`
-	SourceKnown        bool     `json:"source_known"`
-	SourceMonthlyMinor *int64   `json:"source_monthly_minor"`
-	SourceCurrency     *string  `json:"source_currency"`
-	SourceMonths       int      `json:"source_months"`
+	NotCovered  []string `json:"not_covered"`
+	SourceKnown bool     `json:"source_known"`
+	// The source's monthly bill in minor units of SourceCurrency. Nil when
+	// it is not known, or when SourceBillHiddenReason hides it.
+	SourceMonthlyMinor *int64  `json:"source_monthly_minor"`
+	SourceCurrency     *string `json:"source_currency"`
+	SourceMonths       int     `json:"source_months"`
 	// `whole_account`: the source figure is the whole cloud bill. One of: whole_account.
 	SourceScope string `json:"source_scope"`
 	// True when every planned server's source machine was priced at its
@@ -2878,12 +2880,25 @@ type MigrationEstimate struct {
 	// for the same servers is not lower, or cannot be read right now. Nil
 	// when nothing was hidden; the server counts are given either way.
 	SourceListHiddenReason *string `json:"source_list_hidden_reason"`
+	// Why the source's bill, read from your other cloud, is not given:
+	// pantech_not_cheaper (MigrationSourceBillPantechNotCheaper) when
+	// Pantech's monthly estimate, priced in the bill's own currency, is not
+	// lower, or cannot be priced in that currency right now. Then
+	// SourceMonthlyMinor is nil, while SourceKnown, SourceCurrency and
+	// SourceMonths stay. Nil when nothing was hidden.
+	SourceBillHiddenReason *string `json:"source_bill_hidden_reason"`
 }
 
 // Why MigrationEstimate.SourceListHiddenReason hides a list price.
 const (
 	// The other cloud's price is shown only where Pantech is cheaper.
 	MigrationSourceListPantechNotCheaper = "pantech_not_cheaper"
+)
+
+// Why MigrationEstimate.SourceBillHiddenReason hides the source's bill.
+const (
+	// The other cloud's bill is shown only where Pantech is cheaper.
+	MigrationSourceBillPantechNotCheaper = "pantech_not_cheaper"
 )
 
 // Migration is the API's migration object.
@@ -5634,7 +5649,8 @@ type GoalProposal struct {
 	TargetPlan *string `json:"target_plan"`
 	// What the change does to a month's bill, Pantech prices in your
 	// account's currency, before VAT; negative is a saving. Nil when it
-	// cannot be priced.
+	// cannot be priced, or when the key's member may not read billing
+	// (billing:Read): nil is not a zero effect.
 	MonthlyEffect *Money `json:"monthly_effect"`
 	// One of: low, medium, high (see GoalRisk*).
 	Risk string `json:"risk"`

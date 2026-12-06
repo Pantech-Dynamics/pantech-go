@@ -285,3 +285,33 @@ func TestGoalsPausedByPantech(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+func TestGoalsApproveProposalPausedByPantechAndConflict(t *testing.T) {
+	rec := newRecorder(t,
+		status(409, `{"status":409,"code":"GOAL_PAUSED_BY_PANTECH","detail":"Pantech paused this proposal's goal."}`),
+		status(409, `{"status":409,"code":"CONFLICT","detail":"The proposal changed. Read it again."}`),
+	)
+	c := newTestClientAt(t, rec.srv.URL)
+	_, err := c.Goals.ApproveProposal(context.Background(), "gprop_1", 3)
+	if !IsCode(err, CodeGoalPausedByPantech) {
+		t.Fatalf("err %v", err)
+	}
+	_, err = c.Goals.ApproveProposal(context.Background(), "gprop_1", 3)
+	if !IsCode(err, CodeConflict) {
+		t.Fatalf("err %v", err)
+	}
+	if k0, k1 := rec.request(0).Header.Get("Idempotency-Key"), rec.request(1).Header.Get("Idempotency-Key"); k0 == "" || k0 == k1 {
+		t.Fatalf("keys %q %q: want a new key per approval", k0, k1)
+	}
+}
+
+func TestGoalProposalMonthlyEffectHidden(t *testing.T) {
+	body := strings.Replace(proposalBody, `"monthly_effect":{"amount_minor":-850000,"currency":"NGN"}`, `"monthly_effect":null`, 1)
+	var p GoalProposal
+	if err := json.Unmarshal([]byte(body), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.MonthlyEffect != nil {
+		t.Fatalf("monthly effect %+v, want nil", p.MonthlyEffect)
+	}
+}
