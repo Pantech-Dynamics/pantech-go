@@ -20,9 +20,10 @@ publishes a GitHub release with that section as its notes.
   `RejectProposal` (`/goal-proposals/{proposal_id}`). Types `Goal`, `GoalTemplate`, `GoalTemplateInput`,
   `GoalDraft`, `GoalProposal`, the request types and the `Goal*` constants. `GoalDraft.CreateRequest` turns a draft
   into the request that creates it. `Goals.Draft` makes nothing and sends no Idempotency-Key; every other write does.
-- Problem codes `CodeGoalsUnavailable`, `CodeGoalPlannerUnavailable`, `CodeGoalDraftInvalid`, `CodeGoalLimitReached`,
+- Problem codes `CodeRateLimited`, `CodeInsufficientScope`, `CodeGoalsUnavailable`, `CodeGoalPlannerUnavailable`, `CodeGoalDraftInvalid`, `CodeGoalLimitReached`,
   `CodeGoalModeCreatorOnly`, `CodeGoalPausedByPantech`, `CodeProposalStale`, `CodeProposalExpired`, `CodeProposalAlreadyDecided`,
-  `CodeProposalNotApprovable` and `CodeInsufficientDeleteScope`.
+  `CodeProposalNotApprovable`. A delete approved with an AI app's key that lacks the delete scope is 403
+  `INSUFFICIENT_SCOPE` (`CodeInsufficientScope`).
 - `InstanceSizing.PartnerRecommendation`: true when our sizing partner's recommendation produced or agreed with the
   advice, and the `InstanceSizeIdle` verdict: an instance that did almost nothing for a week, with no suggestion.
 - `MigrationEstimate.SourceListHiddenReason` (`MigrationSourceListPantechNotCheaper`): the other cloud's list price
@@ -38,6 +39,9 @@ publishes a GitHub release with that section as its notes.
 
 - `testdata/public-api.yaml` follows the current public API spec.
 - `examples/right-size` marks idle instances and partner recommendations.
+- `Goals.Draft` is bounded per organization (5 a minute, 100 a day): 429 `RATE_LIMITED` with `RetryAfter`.
+- A 429 or 503 whose Retry-After is longer than a minute is no longer retried after a capped wait, which would only be
+  refused again: the error, with `RetryAfter`, is returned at once.
 - `Client.Do` (and so every method) refuses an id of `.` or `..` before sending: `url.PathEscape` leaves dots alone, and a
   URL parser on the way could resolve such a segment to another route.
 

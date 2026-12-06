@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 const goalBody = `{"id":"goal_1","name":"Dev VMs at night","kind":"stop_on_schedule",
@@ -332,5 +333,36 @@ func TestGoalsRefuseDotSegmentIDs(t *testing.T) {
 	}
 	if n := rec.count(); n != 0 {
 		t.Fatalf("%d requests sent for dot-segment ids", n)
+	}
+}
+
+func TestGoalsDraftRateLimited(t *testing.T) {
+	limited := func(after string) cannedResponse {
+		return cannedResponse{status: 429, header: map[string]string{"Content-Type": "application/problem+json", "Retry-After": after},
+			body: `{"status":429,"code":"RATE_LIMITED","detail":"The organization drafted 5 goals in the last minute."}`}
+	}
+	draft := `{"name":"n","kind":"stop_idle","template":{"instances":{"all":true,"instance_ids":[],"tag_key":null,"tag_value":null},"schedule":null,"volumes":false,"snapshots":false},"approval_mode":"ask_every_change"}`
+
+	// A short wait is honoured, then the draft is sent again.
+	rec := newRecorder(t, limited("2"), ok(draft))
+	c := newTestClientAt(t, rec.srv.URL)
+	var slept []time.Duration
+	c.sleep = func(_ context.Context, d time.Duration) error { slept = append(slept, d); return nil }
+	if _, err := c.Goals.Draft(context.Background(), DraftGoalRequest{Sentence: "stop idle VMs"}); err != nil {
+		t.Fatal(err)
+	}
+	if rec.count() != 2 || len(slept) != 1 || slept[0] != 2*time.Second {
+		t.Fatalf("%d requests, slept %v", rec.count(), slept)
+	}
+
+	// The daily bound is not retried: the error carries the wait.
+	rec = newRecorder(t, limited("3600"), ok(draft))
+	c = newTestClientAt(t, rec.srv.URL)
+	slept = nil
+	c.sleep = func(_ context.Context, d time.Duration) error { slept = append(slept, d); return nil }
+	_, err := c.Goals.Draft(context.Background(), DraftGoalRequest{Sentence: "stop idle VMs"})
+	e, isAPI := AsError(err)
+	if !isAPI || !IsCode(err, CodeRateLimited) || e.RetryAfter != time.Hour || rec.count() != 1 || len(slept) != 0 {
+		t.Fatalf("err %v, %d requests, slept %v", err, rec.count(), slept)
 	}
 }

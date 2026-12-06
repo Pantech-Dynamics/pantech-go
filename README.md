@@ -309,7 +309,9 @@ g, err := c.Goals.Create(ctx, pantech.CreateGoalRequest{
 ```
 
 `c.Goals.Draft` turns one sentence into a goal for you to check; it creates nothing (and sends no
-`Idempotency-Key`). `503 GOAL_PLANNER_UNAVAILABLE` means drafting is not available right now, while
+`Idempotency-Key`). An organization may draft 5 goals a minute and 100 a day: past that it is
+`429 RATE_LIMITED` with `RetryAfter` (a wait of up to a minute is retried for you; a longer one is
+returned at once). `503 GOAL_PLANNER_UNAVAILABLE` means drafting is not available right now, while
 everything else about goals works:
 
 ```go
@@ -320,7 +322,8 @@ g, err = c.Goals.Create(ctx, d.CreateRequest())
 
 Approve or reject each proposal yourself, naming the `Version` you read. Approving runs the change
 at once through the resource's own operation (follow `OperationID` with `c.Operations.Get`); the key's
-member needs `goals:Approve` and the change's own permission, such as `instances:Stop`. A proposal is
+member needs `goals:Approve` and the change's own permission, such as `instances:Stop`; a delete
+approved with an AI app's key also needs its delete scope (`403 INSUFFICIENT_SCOPE`). A proposal is
 decided once: `pantech.CodeProposalStale`, `CodeProposalExpired`, `CodeProposalAlreadyDecided` and
 `CodeProposalNotApprovable` (advice, `new_instance`, which you dismiss with `RejectProposal`) say why
 an approval was refused; `pantech.CodeGoalPausedByPantech` means Pantech paused the goal, and

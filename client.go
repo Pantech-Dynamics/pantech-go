@@ -340,7 +340,10 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 			status = res.status
 			retryAfter = parseRetryAfter(res.header.Get("Retry-After"), time.Now())
 		}
-		if !ro.noRetry && attempt < c.maxRetries && shouldRetry(replays, status, err) {
+		// A wait longer than maxRetryAfter (a daily bound, such as goal
+		// drafts) is not slept through: retrying sooner would only be refused
+		// again, so the error, with its RetryAfter, is returned at once.
+		if !ro.noRetry && attempt < c.maxRetries && retryAfter <= maxRetryAfter && shouldRetry(replays, status, err) {
 			if err := c.sleep(ctx, c.backoff(attempt, retryAfter)); err != nil {
 				return fmt.Errorf("pantech: %s %s: %w", method, path, err)
 			}

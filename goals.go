@@ -57,7 +57,11 @@ func (s *GoalsService) Create(ctx context.Context, req CreateGoalRequest, opts .
 // The draft's approval mode is always ask_every_change. An answer that does
 // not fit a kind is 422 GOAL_DRAFT_INVALID; 503 GOAL_PLANNER_UNAVAILABLE
 // means drafting is not available right now, while everything else about
-// goals works. The key's member needs goals:Create.
+// goals works. Each organization may draft at most 5 goals a minute and 100
+// a day: past that it is 429 RATE_LIMITED with RetryAfter. A wait of up to a
+// minute is honoured and retried; a longer one is returned at once (check it
+// with IsCode(err, CodeRateLimited) and the Error's RetryAfter). The key's member
+// needs goals:Create.
 // Scope: write.
 func (s *GoalsService) Draft(ctx context.Context, req DraftGoalRequest, opts ...RequestOption) (*GoalDraft, error) {
 	var out GoalDraft
@@ -137,7 +141,8 @@ func (s *GoalsService) AllProposals(ctx context.Context, goalID string, params *
 // when the operation could not be asked for yet.
 //
 // The key's member needs goals:Approve and the change's own permission on the
-// resource. A proposal is approved once: another version, or a resource that
+// resource; a delete approved with an AI app's key also needs its delete
+// scope (403 INSUFFICIENT_SCOPE). A proposal is approved once: another version, or a resource that
 // changed, is 409 PROPOSAL_STALE; one past its 24 hours 409
 // PROPOSAL_EXPIRED; one already decided 409 PROPOSAL_ALREADY_DECIDED; advice
 // 409 PROPOSAL_NOT_APPROVABLE. A goal Pantech paused is 409

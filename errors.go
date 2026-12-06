@@ -367,6 +367,12 @@ const (
 
 // Problem codes of goals and their proposals. Branch on them with IsCode.
 const (
+	// Too many requests, or (goal drafts) the organization drafted 5 goals
+	// in the last minute or 100 in the last day: wait Error.RetryAfter (429).
+	CodeRateLimited = "RATE_LIMITED"
+	// The key lacks the scope this needs, such as an AI app's key without
+	// delete approving a delete (403).
+	CodeInsufficientScope = "INSUFFICIENT_SCOPE"
 	// Goals are not available right now: try again later (503).
 	CodeGoalsUnavailable = "GOALS_UNAVAILABLE"
 	// Drafting a goal from a sentence is not available right now; everything
@@ -392,7 +398,4 @@ const (
 	// The proposal is advice (new_instance) and cannot be approved; reject it
 	// to dismiss it (409).
 	CodeProposalNotApprovable = "PROPOSAL_NOT_APPROVABLE"
-	// The change is a delete and this AI app's key lacks the delete scope
-	// (403).
-	CodeInsufficientDeleteScope = "INSUFFICIENT_DELETE_SCOPE"
 )
