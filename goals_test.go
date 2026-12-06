@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -268,5 +269,19 @@ func TestGoalsRejectProposal(t *testing.T) {
 	}
 	if rec.bodies[0] != `{}` {
 		t.Fatalf("body %s", rec.bodies[0])
+	}
+}
+
+func TestGoalsPausedByPantech(t *testing.T) {
+	paused := strings.Replace(goalBody, `"status":"active","paused_reason":null`, `"status":"paused","paused_reason":"paused_by_pantech"`, 1)
+	rec := newRecorder(t, ok(paused), status(409, `{"status":409,"code":"GOAL_PAUSED_BY_PANTECH","detail":"Only Pantech support resumes it."}`))
+	c := newTestClientAt(t, rec.srv.URL)
+	g, err := c.Goals.Get(context.Background(), "goal_1")
+	if err != nil || g.PausedReason == nil || *g.PausedReason != GoalPausedByPantech {
+		t.Fatalf("goal %+v, err %v", g, err)
+	}
+	_, err = c.Goals.Update(context.Background(), "goal_1", UpdateGoalRequest{Status: Ptr(GoalActive)})
+	if !IsCode(err, CodeGoalPausedByPantech) {
+		t.Fatalf("err %v", err)
 	}
 }

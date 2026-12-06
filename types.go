@@ -5389,6 +5389,8 @@ const (
 	// Its creator may no longer make a change it would run without asking;
 	// Goal.PausedAction names it.
 	GoalPausedCreatorLacksPermission = "creator_lacks_permission"
+	// Pantech paused it; only Pantech support resumes it.
+	GoalPausedByPantech = "paused_by_pantech"
 )
 
 // Days of GoalSchedule.Days.

@@ -26539,7 +26539,7 @@ paths:
         - Goals
       summary: Get a goal
       description: |-
-        One goal. A paused goal says why in `paused_reason`: `paused_by_member`, `creator_not_member` (its creator left the organization, so nothing may run as them) or `creator_lacks_permission` (they may no longer make a change it would run without asking; `paused_action` names it).
+        One goal. A paused goal says why in `paused_reason`: `paused_by_member`, `creator_not_member` (its creator left the organization, so nothing may run as them), `creator_lacks_permission` (they may no longer make a change it would run without asking; `paused_action` names it) or `paused_by_pantech` (Pantech paused it; only Pantech support resumes it).
 
         **Scope:** `read`.
       operationId: getGoal
@@ -26693,6 +26693,7 @@ paths:
           description: |-
             `CONFLICT`: the goal changed while this request was made. Read it again and retry.
             `IDEMPOTENCY_CONFLICT`: the `Idempotency-Key` was used for a different request.
+            `GOAL_PAUSED_BY_PANTECH`: Pantech paused this goal, and only Pantech support resumes it.
           content:
             "application/problem+json":
               schema:
@@ -39381,6 +39382,7 @@ components:
             - paused_by_member
             - creator_not_member
             - creator_lacks_permission
+            - paused_by_pantech
             - null
         paused_action:
           type:

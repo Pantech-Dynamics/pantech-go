@@ -21,7 +21,7 @@ publishes a GitHub release with that section as its notes.
   `GoalDraft`, `GoalProposal`, the request types and the `Goal*` constants. `GoalDraft.CreateRequest` turns a draft
   into the request that creates it. `Goals.Draft` makes nothing and sends no Idempotency-Key; every other write does.
 - Problem codes `CodeGoalsUnavailable`, `CodeGoalPlannerUnavailable`, `CodeGoalDraftInvalid`, `CodeGoalLimitReached`,
-  `CodeGoalModeCreatorOnly`, `CodeProposalStale`, `CodeProposalExpired`, `CodeProposalAlreadyDecided`,
+  `CodeGoalModeCreatorOnly`, `CodeGoalPausedByPantech`, `CodeProposalStale`, `CodeProposalExpired`, `CodeProposalAlreadyDecided`,
   `CodeProposalNotApprovable` and `CodeInsufficientDeleteScope`.
 - `InstanceSizing.PartnerRecommendation`: true when our sizing partner's recommendation produced or agreed with the
   advice, and the `InstanceSizeIdle` verdict: an instance that did almost nothing for a week, with no suggestion.
