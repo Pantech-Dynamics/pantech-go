@@ -7,6 +7,32 @@ publishes a GitHub release with that section as its notes.
 
 ## Unreleased
 
+## v0.14.0 — 2026-12-06
+
+### Added
+
+- Resource map: `ResourceMap.Get` (`GET /resource-map`) returns every resource of the organization as `ResourceMap`:
+  `Nodes` with their kind, status, zone and cost this month (`Money`), `Edges` that are configured or measured
+  (traffic between your own instances, with the bytes each way), and `Partial`, the kinds that could not be read in
+  time. Constants `ResourceMap*` for node kinds, edge kinds and how an edge is known.
+- Goals: `Goals.List`, `Create`, `Draft`, `Get`, `Update`, `Delete` (`/goals`), `Goals.ListProposals` and
+  `AllProposals` (`/goals/{goal_id}/proposals`), `Goals.ApproveProposal` (with the proposal's version) and
+  `RejectProposal` (`/goal-proposals/{proposal_id}`). Types `Goal`, `GoalTemplate`, `GoalTemplateInput`,
+  `GoalDraft`, `GoalProposal`, the request types and the `Goal*` constants. `GoalDraft.CreateRequest` turns a draft
+  into the request that creates it. `Goals.Draft` makes nothing and sends no Idempotency-Key; every other write does.
+- Problem codes `CodeGoalsUnavailable`, `CodeGoalPlannerUnavailable`, `CodeGoalDraftInvalid`, `CodeGoalLimitReached`,
+  `CodeGoalModeCreatorOnly`, `CodeProposalStale`, `CodeProposalExpired`, `CodeProposalAlreadyDecided`,
+  `CodeProposalNotApprovable` and `CodeInsufficientDeleteScope`.
+- `InstanceSizing.PartnerRecommendation`: true when our sizing partner's recommendation produced or agreed with the
+  advice, and the `InstanceSizeIdle` verdict: an instance that did almost nothing for a week, with no suggestion.
+- `MigrationEstimate.SourceListHiddenReason` (`MigrationSourceListPantechNotCheaper`): the other cloud's list price
+  is given only where Pantech is cheaper.
+
+### Changed
+
+- `testdata/public-api.yaml` follows the current public API spec.
+- `examples/right-size` marks idle instances and partner recommendations.
+
 ## v0.13.0 — 2026-12-04
 
 ### Added
