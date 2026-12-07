@@ -288,3 +288,40 @@ func TestCreateInstanceSendsAgentEnabledOnlyWhenSet(t *testing.T) {
 		}
 	}
 }
+
+func TestInstancesSetDynamicIP_KillSwitchAndPause(t *testing.T) {
+	rec := newRecorder(t, ok(`{
+		"instance_id": "vm_1",
+		"schedule": "daily",
+		"connections": "keep",
+		"on_demand": false,
+		"fallback_policy": "block",
+		"paused": true,
+		"state": "active",
+		"current_address": "198.51.100.42",
+		"next_rotation_at": null,
+		"last_rotated_at": "2026-11-24T12:00:00Z",
+		"surcharge_percent": 50,
+		"on_demand_used": 0,
+		"on_demand_limit": 10,
+		"failure_reason": null,
+		"events": []
+	}`))
+	c := newTestClientAt(t, rec.srv.URL)
+
+	dip, err := c.Instances.SetDynamicIP(context.Background(), "vm_1", PutDynamicIPRequest{
+		Schedule:       "daily",
+		FallbackPolicy: Ptr("block"),
+		Paused:         Ptr(true),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBody := `{"schedule":"daily","fallback_policy":"block","paused":true}`
+	if rec.bodies[0] != wantBody {
+		t.Fatalf("body = %s, want %s", rec.bodies[0], wantBody)
+	}
+	if dip.FallbackPolicy != "block" || !dip.Paused {
+		t.Fatalf("got fallback_policy=%q paused=%v, want block/true", dip.FallbackPolicy, dip.Paused)
+	}
+}
