@@ -87,7 +87,8 @@ a `Client` does not show it. `c.Me.Get(ctx)` describes the key; `c.Me.Revoke(ctx
 `c.Instances`, `c.Networks`, `c.Subnets`, `c.FirewallRules`, `c.PublicIPs`,
 `c.PortForwardingRules`, `c.SecurityGroups`, `c.LoadBalancers`, `c.Volumes`, `c.Snapshots`,
 `c.Databases`, `c.Kubernetes`, `c.ObjectStorage`, `c.Buckets`, `c.SSHKeys`, `c.Webhooks`,
-`c.Migrate`, `c.DNS`, `c.Domains`, `c.Registry`, `c.Functions`, `c.IAM`, `c.Certificates`, `c.Operations`,
+`c.Migrate`, `c.DNS`, `c.Domains`, `c.Registry`, `c.Functions`, `c.IAM`, `c.Certificates`,
+`c.ResourceMap`, `c.Goals`, `c.Operations`,
 `c.Catalog` (regions, plans, images, disk offerings, database engines, Kubernetes versions, price
 estimates), `c.Billing` (credit, receipts, usage, FOCUS cost export) and `c.Me`.
 
@@ -227,7 +228,10 @@ if acc.Available {
 `c.Instances.GetSizing` says what an instance costs a month and so far this billing period (before
 VAT), how much of its plan it uses, and whether the plan is the right size (`Verdict`). `Suggestion`
 is a plan that fits better, or nil; nothing changes until you act on it yourself. `not_enough_data`
-means it cannot be judged yet, for example in its first day; `Reason` says why.
+means it cannot be judged yet, for example in its first day; `Reason` says why. `idle`
+(`pantech.InstanceSizeIdle`) means it has done almost nothing for a week: no plan is suggested, and
+nothing is ever stopped for you. `PartnerRecommendation` is true when our sizing partner's
+recommendation produced or agreed with the advice; the advice only ever names Pantech plans.
 
 ```go
 s, err := c.Instances.GetSizing(ctx, "vm_…")
@@ -237,6 +241,9 @@ if p := s.MonthlyPrice; p != nil { // minor units, before VAT
 }
 if g := s.Suggestion; g != nil && g.How == pantech.InstanceSizeByResize {
 	fmt.Println("resize to", g.Plan.Name, "for", g.MonthlyDifference.AmountMinor, "more a month")
+}
+if s.Verdict == pantech.InstanceSizeIdle {
+	fmt.Println("idle for a week: consider stopping it")
 }
 ```
 
@@ -250,6 +257,99 @@ for _, p := range act.Programs {
 	fmt.Println(p.Name, p.CPUPercent, p.MemoryMB)
 }
 ```
+
+## Resource map
+
+`c.ResourceMap.Get` returns everything the organization runs in one call: instances, volumes, VPC
+networks, subnets, public IPs, load balancers, managed databases, buckets, Kubernetes clusters and
+functions (`Nodes`), what each has cost this calendar month so far before VAT (`MonthlyCost`, nil
+when billing could not answer in time or the key's member may not read billing), and how they
+connect (`Edges`). An edge is `configured` from the resources' own settings (a volume attached to an
+instance, something in a subnet, a public IP on an instance, a load balancer's targets) or
+`measured`: traffic between two of your own instances over the last 24 hours, with the bytes sent
+each way. Each kind is on the map only where the key's member may read it. A kind that could not
+be read in time is named in `Partial`; the rest of the map is still there, so call again later.
+
+```go
+m, err := c.ResourceMap.Get(ctx)
+for _, n := range m.Nodes {
+	if n.MonthlyCost != nil {
+		fmt.Println(n.Kind, n.Name, n.MonthlyCost.AmountMinor, n.MonthlyCost.Currency)
+	}
+}
+for _, e := range m.Edges {
+	if e.Kind == pantech.ResourceMapTraffic {
+		fmt.Println(e.From, "->", e.To, *e.BytesFromTo, "bytes")
+	}
+}
+if len(m.Partial) > 0 {
+	fmt.Println("not read in time:", m.Partial)
+}
+```
+
+## Goals
+
+`c.Goals` says what you want and lets Pantech propose the changes: stop instances on a schedule
+(`stop_on_schedule`), right-size (`rightsize`), stop idle instances (`stop_idle`) or remove old
+storage (`cleanup_storage`). Pantech evaluates each goal every 15 minutes and proposes one change at
+a time, shown as `Current → Proposed` with its monthly effect and a risk. **Nothing changes until a
+person approves a proposal**, unless the goal's `ApprovalMode` lets its creator's low-risk changes
+(`allow_low_risk`) or all but deletes (`allow_all`) run without asking. A delete always needs a
+person.
+
+```go
+g, err := c.Goals.Create(ctx, pantech.CreateGoalRequest{
+	Name: "Dev VMs at night",
+	Kind: pantech.GoalStopOnSchedule,
+	Template: pantech.GoalTemplateInput{
+		Instances: &pantech.GoalInstancesInput{TagKey: pantech.Ptr("env"), TagValue: pantech.Ptr("dev")},
+		Schedule:  &pantech.GoalScheduleInput{StopAt: "19:00", StartAt: "07:00"},
+	},
+})
+```
+
+`c.Goals.Draft` turns one sentence into a goal for you to check; it creates nothing (and sends no
+`Idempotency-Key`). An organization may draft 5 goals a minute and 100 a day: past that it is
+`429 RATE_LIMITED` with `RetryAfter` (a wait of up to a minute is retried for you; a longer one is
+returned at once). `503 GOAL_PLANNER_UNAVAILABLE` means drafting is not available right now, while
+everything else about goals works:
+
+```go
+d, err := c.Goals.Draft(ctx, pantech.DraftGoalRequest{Sentence: "stop my dev VMs at 7pm on weekdays"})
+fmt.Println(d.Kind, d.Template.Schedule.StopAt) // check it, then:
+g, err = c.Goals.Create(ctx, d.CreateRequest())
+```
+
+Approve or reject each proposal yourself, naming the `Version` you read. Approving runs the change
+at once through the resource's own operation (follow `OperationID` with `c.Operations.Get`); the key's
+member needs `goals:Approve` and the change's own permission, such as `instances:Stop`; a delete
+approved with an AI app's key also needs its delete scope (`403 INSUFFICIENT_SCOPE`). A proposal is
+decided once: `pantech.CodeProposalStale`, `CodeProposalExpired`, `CodeProposalAlreadyDecided` and
+`CodeProposalNotApprovable` (advice, `new_instance`, which you dismiss with `RejectProposal`) say why
+an approval was refused; `pantech.CodeGoalPausedByPantech` means Pantech paused the goal, and
+`CodeConflict` that the proposal changed while its operation was asked for (read it again).
+`MonthlyEffect` is nil when it cannot be priced or when the key's member may not read billing
+(`billing:Read`): show it as hidden, never as zero.
+
+```go
+for p, err := range c.Goals.AllProposals(ctx, g.ID, nil) {
+	if err != nil {
+		return err
+	}
+	if p.State != pantech.GoalProposalOpen || !p.Approvable {
+		continue
+	}
+	fmt.Println(p.Resource.Name, p.Current, "→", p.Proposed, p.Risk)
+	if _, err := c.Goals.ApproveProposal(ctx, p.ID, p.Version); pantech.IsCode(err, pantech.CodeProposalStale) {
+		continue // the resource changed: read the proposals again
+	}
+}
+```
+
+`c.Goals.Update` pauses or resumes a goal or changes its approval mode (only its creator can let it
+run without asking). A goal whose `PausedReason` is `pantech.GoalPausedByPantech` is resumed only by
+Pantech support (`409 GOAL_PAUSED_BY_PANTECH`); you can still reject its proposals or delete it. And `c.Goals.Delete` withdraws its open proposals. Access policies use
+`goals:Read`, `goals:Create`, `goals:Update`, `goals:Delete` and `goals:Approve`.
 
 ## FOCUS cost export
 
@@ -315,7 +415,11 @@ what to do. A scan also reads each server's CPU, network and disk use from the s
 monitoring (`CloudInstance.Usage`, nil where the source did not report it) and, on AWS, the
 account's crypto-mining, backdoor and trojan findings (`CloudScan.SecurityFindings`). The plan's
 `Estimate.SourceListMonthlyMinor` prices the planned servers at their provider's public list
-price, useful where the source's own bill cannot be read. `c.Migrate.UpdateItem` excludes an item or changes its plan, size, range or role before
+price, useful where the source's own bill cannot be read. It is given only where Pantech is cheaper:
+otherwise `Estimate.SourceListHiddenReason` is `pantech_not_cheaper`. The same holds for the source's
+own bill: `Estimate.SourceMonthlyMinor` is nil and `Estimate.SourceBillHiddenReason` is
+`pantech_not_cheaper` when Pantech is not cheaper in the bill's currency, while `SourceKnown`,
+`SourceCurrency` and `SourceMonths` stay. `c.Migrate.UpdateItem` excludes an item or changes its plan, size, range or role before
 you export. The whole flow is in [`examples/migrate-from-aws`](examples/migrate-from-aws).
 
 ### Review and AI proposals
@@ -586,6 +690,7 @@ verifies. `pantech.SignWebhook` signs a body the same way, for testing your rece
 
 Every POST, PUT, PATCH and DELETE gets a random `Idempotency-Key` (a UUIDv4), and the same key is
 sent on every retry of that call, so the API returns the original result instead of acting twice.
+`Goals.Draft`, which makes nothing, is the one write sent without one.
 To make a change safe to repeat across runs or processes, choose the key yourself:
 
 ```go

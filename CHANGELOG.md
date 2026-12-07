@@ -7,6 +7,44 @@ publishes a GitHub release with that section as its notes.
 
 ## Unreleased
 
+## v0.14.0 — 2026-12-06
+
+### Added
+
+- Resource map: `ResourceMap.Get` (`GET /resource-map`) returns every resource of the organization as `ResourceMap`:
+  `Nodes` with their kind, status, zone and cost this month (`Money`), `Edges` that are configured or measured
+  (traffic between your own instances, with the bytes each way), and `Partial`, the kinds that could not be read in
+  time. Constants `ResourceMap*` for node kinds, edge kinds and how an edge is known.
+- Goals: `Goals.List`, `Create`, `Draft`, `Get`, `Update`, `Delete` (`/goals`), `Goals.ListProposals` and
+  `AllProposals` (`/goals/{goal_id}/proposals`), `Goals.ApproveProposal` (with the proposal's version) and
+  `RejectProposal` (`/goal-proposals/{proposal_id}`). Types `Goal`, `GoalTemplate`, `GoalTemplateInput`,
+  `GoalDraft`, `GoalProposal`, the request types and the `Goal*` constants. `GoalDraft.CreateRequest` turns a draft
+  into the request that creates it. `Goals.Draft` makes nothing and sends no Idempotency-Key; every other write does.
+- Problem codes `CodeRateLimited`, `CodeInsufficientScope`, `CodeGoalsUnavailable`, `CodeGoalPlannerUnavailable`, `CodeGoalDraftInvalid`, `CodeGoalLimitReached`,
+  `CodeGoalModeCreatorOnly`, `CodeGoalPausedByPantech`, `CodeProposalStale`, `CodeProposalExpired`, `CodeProposalAlreadyDecided`,
+  `CodeProposalNotApprovable`. A delete approved with an AI app's key that lacks the delete scope is 403
+  `INSUFFICIENT_SCOPE` (`CodeInsufficientScope`).
+- `InstanceSizing.PartnerRecommendation`: true when our sizing partner's recommendation produced or agreed with the
+  advice, and the `InstanceSizeIdle` verdict: an instance that did almost nothing for a week, with no suggestion.
+- `MigrationEstimate.SourceListHiddenReason` (`MigrationSourceListPantechNotCheaper`): the other cloud's list price
+  is given only where Pantech is cheaper.
+- `MigrationEstimate.SourceBillHiddenReason` (`MigrationSourceBillPantechNotCheaper`): the source's own bill is
+  given only where Pantech is cheaper in that bill's currency; otherwise `SourceMonthlyMinor` is nil.
+- `GoalPausedByPantech`, the paused reason of a goal Pantech paused: only Pantech support resumes it, and
+  approving its proposals is 409 `GOAL_PAUSED_BY_PANTECH`. Approving a proposal that changed while its operation was
+  asked for is 409 `CONFLICT` (`CodeConflict`).
+- `GoalProposal.MonthlyEffect` is nil when the key's member may not read billing (`billing:Read`).
+
+### Changed
+
+- `testdata/public-api.yaml` follows the current public API spec.
+- `examples/right-size` marks idle instances and partner recommendations.
+- `Goals.Draft` is bounded per organization (5 a minute, 100 a day): 429 `RATE_LIMITED` with `RetryAfter`.
+- A 429 or 503 whose Retry-After is longer than a minute is no longer retried after a capped wait, which would only be
+  refused again: the error, with `RetryAfter`, is returned at once.
+- `Client.Do` (and so every method) refuses an id of `.` or `..` before sending: `url.PathEscape` leaves dots alone, and a
+  URL parser on the way could resolve such a segment to another route.
+
 ## v0.13.0 — 2026-12-04
 
 ### Added

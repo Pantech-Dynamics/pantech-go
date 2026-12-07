@@ -10,7 +10,7 @@ const sizingTooBigBody = `{"instance_id":"vm_1","plan":{"id":"plan_4","name":"Bu
 "month_to_date":{"amount_minor":412345,"currency":"NGN"},
 "usage":{"window_days":7,"cpu_avg_percent":4.2,"cpu_p95_percent":11.8,"memory_avg_percent":18.5,"memory_p95_percent":22.4,"disk_used_percent":31},
 "verdict":"too_big","reason":"It uses at most 12% of its CPU and 22% of its memory.",
-"suggestion":{"plan":{"id":"plan_2","name":"Starter"},"monthly_price":{"amount_minor":1700000,"currency":"NGN"},"monthly_difference":{"amount_minor":-1700000,"currency":"NGN"},"how":"new_instance"},
+"partner_recommendation":false,"suggestion":{"plan":{"id":"plan_2","name":"Starter"},"monthly_price":{"amount_minor":1700000,"currency":"NGN"},"monthly_difference":{"amount_minor":-1700000,"currency":"NGN"},"how":"new_instance"},
 "source":"measured_in_vm","as_of":"2026-12-04T10:00:00Z"}`
 
 func TestInstancesGetSizing(t *testing.T) {
@@ -97,5 +97,18 @@ func TestInstancesSizingAndActivityErrors(t *testing.T) {
 				t.Errorf("%s %d: %d requests", name, status, rec.count())
 			}
 		}
+	}
+}
+
+func TestInstancesGetSizingIdle(t *testing.T) {
+	rec := newRecorder(t, ok(`{"instance_id":"vm_1","plan":{"id":"plan_2","name":"Starter"},"monthly_price":{"amount_minor":1700000,"currency":"NGN"},"month_to_date":null,
+"usage":{"window_days":7,"cpu_avg_percent":0.4,"cpu_p95_percent":1.1,"memory_avg_percent":9,"memory_p95_percent":10,"disk_used_percent":12},
+"verdict":"idle","reason":"It has done almost nothing for a week.","partner_recommendation":true,"suggestion":null,"source":"measured_in_vm","as_of":"2026-12-04T10:00:00Z"}`))
+	s, err := newTestClientAt(t, rec.srv.URL).Instances.GetSizing(context.Background(), "vm_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Verdict != InstanceSizeIdle || s.Suggestion != nil || !s.PartnerRecommendation {
+		t.Fatalf("sizing %+v", s)
 	}
 }

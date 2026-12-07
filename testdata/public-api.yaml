@@ -84,8 +84,12 @@ tags:
     description: Follow asynchronous changes.
   - name: Usage
     description: "What has been used, and what it cost."
+  - name: Resource map
+    description: "Everything your organization runs on one map: what each resource costs this month and how the resources connect."
   - name: Billing
     description: "Your credit, and whether it covers your next invoice."
+  - name: Goals
+    description: "Say what you want (stop dev VMs at night, right-size, stop idle VMs, remove old storage) and Pantech proposes the changes, each with its monthly effect and risk, for a person who may make that change to approve. Changes run through each resource's own operation; nothing runs without asking unless the goal's approval mode allows it, and a delete always needs a person."
   - name: IAM
     description: "Teams and fine-grained access policies: group members into teams, attach Pantech's managed policies or your own, and see and simulate what each member may do. Owners are allowed everything; an explicit deny wins over every allow, for admins too. Webhook events: `iam.policy.created`, `iam.policy.updated`, `iam.policy.deleted`, `iam.policy.attached`, `iam.policy.detached`, `iam.team.created`, `iam.team.deleted`, `iam.team.member_added`, `iam.team.member_removed`, `iam.settings.updated`."
 paths:
@@ -11184,7 +11188,7 @@ paths:
         - Instances
       summary: Get instance size advice
       description: |-
-        What the instance costs, what it uses, and whether its size fits. `verdict` is `right_size`, `too_small`, `too_big` or `not_enough_data` (less than 24 hours of measurements, memory not measured inside the instance, or no prices to compare right now), and `reason` says why in one sentence. `suggestion` names a plan to move to, with its price, or is null. `how` is `resize` when the instance can grow in place, or `new_instance` for a smaller plan: a disk cannot shrink, so moving down means creating a new instance and moving your data. Prices are what this account pays. `source` is `measured_in_vm` when the figures were measured inside the instance, else `measured_by_platform`.
+        What the instance costs, what it uses, and whether its size fits. `verdict` is `right_size`, `too_small`, `too_big`, `not_enough_data` (less than 24 hours of measurements, memory not measured inside the instance, or no prices to compare right now) or `idle` (it has done almost nothing for a week: no plan is suggested, and nothing is ever stopped for you), and `reason` says why in one sentence. `partner_recommendation` is true when our sizing partner's recommendation produced or agreed with this advice; the advice only ever names Pantech plans, and the reason is always Pantech's. `suggestion` names a plan to move to, with its price, or is null. `how` is `resize` when the instance can grow in place, or `new_instance` for a smaller plan: a disk cannot shrink, so moving down means creating a new instance and moving your data. Prices are what this account pays. `source` is `measured_in_vm` when the figures were measured inside the instance, else `measured_by_platform`.
 
         **Scope:** `read`.
       operationId: getInstanceSizing
@@ -19617,6 +19621,66 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+  /public/v1/resource-map:
+    get:
+      tags:
+        - Resource map
+      summary: Get the resource map
+      description: |-
+        Everything your organization runs, what each resource has cost this month, and how the resources connect, in one call. It answers within 3 seconds.
+
+        `nodes` are your instances, volumes, VPC networks, subnets, public IPs, load balancers, managed databases, buckets, Kubernetes clusters and functions. Deleted ones are left out. `monthly_cost` is what the resource has cost this calendar month so far (UTC), before VAT: the same figure as `GET /usage/by-resource?period=month`. It is null when billing could not answer in time, or when the key's member may not read billing.
+
+        `edges` link two nodes. `how_known` is `configured` when the link comes from the resources' own settings: a volume attached to an instance, something placed in a subnet or a network, a public IP on an instance or a load balancer, a load balancer's targets, a database's subnet. It is `measured` for `traffic` between two of your own instances over the last 24 hours, with the bytes sent each way. Traffic to or from anything else is never shown.
+
+        The key's member needs `instances:Read`. Each other kind is on the map only where they may read it (`volumes:Read`; `networks:Read` for networks, subnets and public IPs; `load_balancers:Read`; `databases:Read`; `object_storage:Read`; `kubernetes:Read`; `functions:Read`), and costs need `billing:Read`. A kind that could not be read in time is left out and named in `partial`, and the map still answers: call again for the rest.
+
+        **Scope:** `read`.
+      operationId: getResourceMap
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 520
+      responses:
+        200:
+          description: The resource map.
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourceMap"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `read` scope. Use a key with that scope.
+            `FORBIDDEN`: the member who created the key may not read this organization's instances. Use a key created by a member who can.
+            `ACCESS_DENIED`: the key's member lacks `instances:Read`; `detail` names the action.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off for this key or client.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          $ref: "#/components/responses/QuotaUnavailable"
   /public/v1/volumes:
     get:
       tags:
@@ -25988,6 +26052,865 @@ paths:
             "application/problem+json":
               schema:
                 "$ref": "#/components/schemas/Problem"
+  /public/v1/goal-proposals/{proposal_id}/approve:
+    post:
+      tags:
+        - Goals
+      summary: Approve a proposal
+      description: |-
+        Approves one change a goal proposed, at the `version` you read, and runs it at once through the resource's own operation (stop, start, resize or delete), as the key's member, with an `Idempotency-Key` of its own. The answer is the proposal: `running` with its `operation_id` (follow it with `GET /operations/{operation_id}`), `failed` with a `failure_code` when the operation was refused, or still `approved` when it could not be asked for yet (it is asked again within a minute). The proposal then follows its operation to `done` or `failed`.
+
+        The key's member needs `goals:Approve` **and** the change's own permission on that resource: `instances:Stop`, `instances:Start`, `instances:Resize`, `volumes:Delete` or `snapshots:Delete`, decided now, not when the goal was made. A delete also needs an AI app's key to have the `delete` scope.
+
+        A proposal is approved once. Approving another `version` than its current one, or one whose resource changed since it was proposed, is `409 PROPOSAL_STALE`; one past its 24 hours is `409 PROPOSAL_EXPIRED`; one already decided is `409 PROPOSAL_ALREADY_DECIDED`. A `new_instance` proposal is advice and cannot be approved (`409 PROPOSAL_NOT_APPROVABLE`).
+
+        **Idempotency:** a retry with the same `Idempotency-Key` returns what the first request did. The same key with a different request returns `409 IDEMPOTENCY_CONFLICT`.
+
+        **Scope:** `write`; a delete also `delete` from an AI app's key.
+      operationId: approveGoalProposal
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 531
+      parameters:
+        - name: proposal_id
+          in: path
+          required: true
+          description: "The proposal's id (`gprop_…`)."
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApproveGoalProposalRequest"
+      responses:
+        200:
+          description: "The proposal after the approval."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalProposal"
+        400:
+          description: |-
+            `IDEMPOTENCY_KEY_REQUIRED`: the `Idempotency-Key` header is missing. Send a new unique value, such as a UUID, with every write.
+            `INVALID_IDEMPOTENCY_KEY`: the `Idempotency-Key` header is longer than 255 characters. Use a shorter value.
+            `INVALID_REQUEST_BODY`: the body is not a single valid JSON object. Send one JSON object with the fields documented for this endpoint.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `write` scope; or the change is a delete (`delete_volume`, `delete_snapshot`) and this is an AI app's key without `delete`. Use a key with that scope, or reconnect the AI app with "Manage and delete" access.
+            `FORBIDDEN`: the member who created the key may not do this. Use a key created by an owner or admin, or one a policy allows.
+            `ACCESS_DENIED`: your organization's access policies do not allow `goals:Approve`, or the change's own action on this resource (`detail` names the action). Ask an owner or admin to grant it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server. An owner can turn it on in the console under Organization › AI apps.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `NOT_FOUND`: no goal proposal with this id in your organization.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        409:
+          description: |-
+            `PROPOSAL_STALE`: the resource changed since this was proposed, or `version` is not the proposal's current one. Read the goal's proposals again.
+            `PROPOSAL_EXPIRED`: the proposal is more than 24 hours old.
+            `PROPOSAL_ALREADY_DECIDED`: the proposal was already approved, rejected or closed.
+            `PROPOSAL_NOT_APPROVABLE`: the proposal is advice (`new_instance`).
+            `GOAL_PAUSED_BY_PANTECH`: Pantech paused this proposal's goal, so nothing of it runs. Contact support; you can still reject the proposal or delete the goal.
+            `CONFLICT`: the proposal changed while its operation was asked for. Read it again.
+            `IDEMPOTENCY_CONFLICT`: the `Idempotency-Key` was used for a different request.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        422:
+          description: |-
+            `VALIDATION_FAILED`: `version` is missing; `errors` names it.
+            `UNKNOWN_FIELD`: the body names a field this request does not take.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `GOALS_UNAVAILABLE`: goals are not available right now. Try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/goal-proposals/{proposal_id}/reject:
+    post:
+      tags:
+        - Goals
+      summary: Reject a proposal
+      description: |-
+        Closes an open proposal without running it; advice is dismissed this way. It needs what approving it would: `goals:Approve` and the change's own permission on the resource, and for a delete, from an AI app's key, the `delete` scope. A rejected change for the same resource is not proposed again that week; a stop or a resize is proposed at most once a week for an instance, whatever it does meanwhile, and other changes come back sooner only when the resource itself changed.
+
+        **Idempotency:** a retry with the same `Idempotency-Key` returns what the first request did. The same key with a different request returns `409 IDEMPOTENCY_CONFLICT`.
+
+        **Scope:** `write`; a delete also `delete` from an AI app's key.
+      operationId: rejectGoalProposal
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 532
+      parameters:
+        - name: proposal_id
+          in: path
+          required: true
+          description: "The proposal's id (`gprop_…`)."
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RejectGoalProposalRequest"
+      responses:
+        200:
+          description: "The rejected proposal."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalProposal"
+        400:
+          description: |-
+            `IDEMPOTENCY_KEY_REQUIRED`: the `Idempotency-Key` header is missing. Send a new unique value, such as a UUID, with every write.
+            `INVALID_IDEMPOTENCY_KEY`: the `Idempotency-Key` header is longer than 255 characters. Use a shorter value.
+            `INVALID_REQUEST_BODY`: the body is not a single valid JSON object. Send one JSON object with the fields documented for this endpoint.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `write` scope; or the change is a delete (`delete_volume`, `delete_snapshot`) and this is an AI app's key without `delete`. Use a key with that scope, or reconnect the AI app with "Manage and delete" access.
+            `FORBIDDEN`: the member who created the key may not do this. Use a key created by an owner or admin, or one a policy allows.
+            `ACCESS_DENIED`: your organization's access policies do not allow `goals:Approve`, or the change's own action on this resource (`detail` names the action). Ask an owner or admin to grant it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server. An owner can turn it on in the console under Organization › AI apps.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `NOT_FOUND`: no goal proposal with this id in your organization.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        409:
+          description: |-
+            `PROPOSAL_ALREADY_DECIDED`: the proposal was already approved, rejected or closed.
+            `IDEMPOTENCY_CONFLICT`: the `Idempotency-Key` was used for a different request.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        422:
+          description: |-
+            `UNKNOWN_FIELD`: the body names a field; this request takes none.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `GOALS_UNAVAILABLE`: goals are not available right now. Try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/goals:
+    get:
+      tags:
+        - Goals
+      summary: List goals
+      description: |-
+        Your organization's goals that are not deleted, newest first: each a kind of change you want (`stop_on_schedule`, `rightsize`, `stop_idle`, `cleanup_storage`) with its filled template and approval mode. Only goals the key's member may read (`goals:Read`) are listed.
+
+        **Scope:** `read`.
+      operationId: listGoals
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 521
+      responses:
+        200:
+          description: "The goals."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalList"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `read` scope. Use a key with that scope.
+            `FORBIDDEN`: the member who created the key may not do this. Use a key created by an owner or admin.
+            `ACCESS_DENIED`: your organization's access policies do not allow `goals:Read` on this goal (`detail` names the action). Ask an owner or admin to grant it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server. An owner can turn it on in the console under Organization › AI apps.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `GOALS_UNAVAILABLE`: goals are not available right now. Try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+    post:
+      tags:
+        - Goals
+      summary: Create a goal
+      description: |-
+        Sets a goal. Pantech evaluates it every 15 minutes (a schedule at its minute) and proposes changes, one each, shown as `current → proposed` with the monthly effect in your account's currency and a risk (`low`, `medium`, `high`). Nothing changes until a proposal is approved, unless `approval_mode` lets it run without asking:
+
+        - `ask_every_change` (default): a person approves every change.
+        - `allow_low_risk`: a schedule's stops and starts run by themselves, as the goal's creator.
+        - `allow_all`: every change but a delete runs by itself, as the goal's creator. A delete is always `high` risk and always needs a person.
+
+        Kinds and their template:
+
+        - `stop_on_schedule`: `instances` by `instance_ids` or `tag_key` (never `all`) and `schedule` (`stop_at`, `start_at` as `HH:MM`, `time_zone`, default your organization's: Africa/Lagos in Nigeria, UTC elsewhere; `days`, default every day). Risk `low`.
+        - `rightsize`: `instances`. A VM that really struggles gets a `resize_instance` proposal to the suggested plan (risk `medium`); one that is too big gets `new_instance` advice naming a smaller, cheaper plan, which is never done for you.
+        - `stop_idle`: `instances`. A VM that did almost nothing for a week gets a `stop_instance` proposal (risk `medium`).
+        - `cleanup_storage`: `volumes` (volumes unattached for 14 days) and/or `snapshots` (snapshots older than 30 days, not a schedule's or a database's). Deletes, risk `high`.
+
+        Resources under a legal or other hold, and anything of a suspended account, are never proposed, and are checked again before any change runs. At most 20 goals per organization, 200 open proposals, and 50 new proposals per goal each run.
+
+        The key's member needs `goals:Create` and every permission its kind can use: `instances:Stop` and `instances:Start` for a schedule, `instances:Resize` for rightsize, `instances:Stop` for stop_idle, `volumes:Delete` and/or `snapshots:Delete` for cleanup.
+
+        **Idempotency:** a retry with the same `Idempotency-Key` returns what the first request did. The same key with a different request returns `409 IDEMPOTENCY_CONFLICT`.
+
+        **Scope:** `write`.
+      operationId: createGoal
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 522
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateGoalRequest"
+      responses:
+        201:
+          description: "The goal; or the original one on a replay."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+            Location:
+              description: "The goal's URL."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Goal"
+        400:
+          description: |-
+            `IDEMPOTENCY_KEY_REQUIRED`: the `Idempotency-Key` header is missing. Send a new unique value, such as a UUID, with every write.
+            `INVALID_IDEMPOTENCY_KEY`: the `Idempotency-Key` header is longer than 255 characters. Use a shorter value.
+            `INVALID_REQUEST_BODY`: the body is not a single valid JSON object. Send one JSON object with the fields documented for this endpoint.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `write` scope. Use a key with that scope.
+            `FORBIDDEN`: the member who created the key may not do this. Use a key created by an owner or admin, or one a policy allows.
+            `ACCESS_DENIED`: your organization's access policies do not allow `goals:Create`, or a permission the goal's kind uses (`detail` names the action). Ask an owner or admin to grant it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server. An owner can turn it on in the console under Organization › AI apps.
+            `GOAL_LIMIT_REACHED`: your organization already has 20 goals. Delete one first.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        409:
+          description: |-
+            `IDEMPOTENCY_CONFLICT`: the `Idempotency-Key` was used for a different request.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        422:
+          description: |-
+            `VALIDATION_FAILED`: a field is invalid, or the template does not fit the kind; `errors` names each field (`template.instances.instance_ids[0]`, `template.schedule.stop_at`, …), including instance ids that are not your organization's (`NOT_FOUND`).
+            `UNKNOWN_FIELD`: the body names a field this request does not take.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `GOALS_UNAVAILABLE`: goals are not available right now. Try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/goals/draft:
+    post:
+      tags:
+        - Goals
+      summary: Draft a goal from a sentence
+      description: |-
+        Turns one sentence ("stop my dev VMs at 7pm on weekdays") into a goal for you to confirm: a kind and its filled template, with `approval_mode` always `ask_every_change`. It creates nothing; create the goal with `POST /goals` once it is right. Pantech's planner only chooses a kind and fills its template; your instances' names and tags reach it only as data, and its answer must fit the kind's template exactly and name only your organization's instances, or the answer is `422 GOAL_DRAFT_INVALID`.
+
+        It makes nothing, so it takes no `Idempotency-Key`. The key's member needs `goals:Create`.
+
+        **Rate limit:** besides the key's and the organization's request budgets, each organization may draft at most 5 goals a minute and 100 a day, across all its keys and members: each draft asks Pantech's planner. Past that the answer is `429 RATE_LIMITED` with `Retry-After`; creating a goal with `POST /goals` is not limited this way.
+
+        **Scope:** `write`.
+      operationId: draftGoal
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 523
+      x-no-idempotency-key: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DraftGoalRequest"
+      responses:
+        200:
+          description: "The draft, for you to confirm."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalDraft"
+        400:
+          description: |-
+            `INVALID_REQUEST_BODY`: the body is not a single valid JSON object.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `write` scope. Use a key with that scope.
+            `FORBIDDEN`: the member who created the key may not do this. Use a key created by an owner or admin, or one a policy allows.
+            `ACCESS_DENIED`: your organization's access policies do not allow `goals:Create` (`detail` names the action). Ask an owner or admin to grant it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server. An owner can turn it on in the console under Organization › AI apps.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        422:
+          description: |-
+            `VALIDATION_FAILED`: `sentence` is missing, longer than 500 characters or not printable text.
+            `GOAL_DRAFT_INVALID`: the sentence could not be turned into a goal. Say it another way, or choose a kind and fill in its fields.
+            `UNKNOWN_FIELD`: the body names a field this request does not take.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          description: |-
+            `RATE_LIMITED`: this API key, verified user or organization used its request budget for the current window (`RateLimit-Scope` names which), or the organization drafted 5 goals in the last minute or 100 in the last day. Wait `Retry-After` seconds, then retry, or choose a kind and fill in its fields with `POST /goals`.
+          headers:
+            RateLimit-Scope:
+              schema:
+                type: string
+                enum: [api_key, user, organization]
+            RateLimit-Limit:
+              schema: {type: integer}
+            RateLimit-Remaining:
+              schema: {type: integer}
+            RateLimit-Reset:
+              schema: {type: integer}
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        503:
+          description: |-
+            `GOAL_PLANNER_UNAVAILABLE`: drafting from a sentence is not available right now (the planner, or the store of its limits, did not answer). Everything else about goals works: choose a kind and fill in its fields.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/goals/{goal_id}:
+    get:
+      tags:
+        - Goals
+      summary: Get a goal
+      description: |-
+        One goal. A paused goal says why in `paused_reason`: `paused_by_member`, `creator_not_member` (its creator left the organization, so nothing may run as them), `creator_lacks_permission` (they may no longer make a change it would run without asking; `paused_action` names it) or `paused_by_pantech` (Pantech paused it; only Pantech support resumes it).
+
+        **Scope:** `read`.
+      operationId: getGoal
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 524
+      parameters:
+        - name: goal_id
+          in: path
+          required: true
+          description: "The goal's id (`goal_…`)."
+          schema:
+            type: string
+      responses:
+        200:
+          description: "The goal."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Goal"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `read` scope. Use a key with that scope.
+            `FORBIDDEN`: the member who created the key may not do this. Use a key created by an owner or admin.
+            `ACCESS_DENIED`: your organization's access policies do not allow `goals:Read` on this goal (`detail` names the action). Ask an owner or admin to grant it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server. An owner can turn it on in the console under Organization › AI apps.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `NOT_FOUND`: no goal with this id in your organization.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `GOALS_UNAVAILABLE`: goals are not available right now. Try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+    patch:
+      tags:
+        - Goals
+      summary: Pause, resume or change a goal
+      description: |-
+        Pauses (`status: paused`) or resumes (`status: active`) a goal, or changes its `approval_mode`. Letting a goal run changes without asking (`allow_low_risk`, `allow_all`) is for its creator alone, since those changes run as the creator; anyone who may update it can set it back to `ask_every_change`. The key's member needs `goals:Update`.
+
+        **Idempotency:** a retry with the same `Idempotency-Key` returns what the first request did. The same key with a different request returns `409 IDEMPOTENCY_CONFLICT`.
+
+        **Scope:** `write`.
+      operationId: updateGoal
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 525
+      parameters:
+        - name: goal_id
+          in: path
+          required: true
+          description: "The goal's id (`goal_…`)."
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateGoalRequest"
+      responses:
+        200:
+          description: "The goal."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Goal"
+        400:
+          description: |-
+            `IDEMPOTENCY_KEY_REQUIRED`: the `Idempotency-Key` header is missing. Send a new unique value, such as a UUID, with every write.
+            `INVALID_IDEMPOTENCY_KEY`: the `Idempotency-Key` header is longer than 255 characters. Use a shorter value.
+            `INVALID_REQUEST_BODY`: the body is not a single valid JSON object. Send one JSON object with the fields documented for this endpoint.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `write` scope. Use a key with that scope.
+            `FORBIDDEN`: the member who created the key may not do this. Use a key created by an owner or admin, or one a policy allows.
+            `ACCESS_DENIED`: your organization's access policies do not allow `goals:Update` on this goal (`detail` names the action). Ask an owner or admin to grant it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server. An owner can turn it on in the console under Organization › AI apps.
+            `GOAL_MODE_CREATOR_ONLY`: only the goal's creator can let it run changes without asking.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `NOT_FOUND`: no goal with this id in your organization.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        409:
+          description: |-
+            `CONFLICT`: the goal changed while this request was made. Read it again and retry.
+            `IDEMPOTENCY_CONFLICT`: the `Idempotency-Key` was used for a different request.
+            `GOAL_PAUSED_BY_PANTECH`: Pantech paused this goal, and only Pantech support resumes it.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        422:
+          description: |-
+            `VALIDATION_FAILED`: neither `status` nor `approval_mode` is set, or one is not an allowed value; `errors` names it.
+            `UNKNOWN_FIELD`: the body names a field this request does not take.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `GOALS_UNAVAILABLE`: goals are not available right now. Try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+    delete:
+      tags:
+        - Goals
+      summary: Delete a goal
+      description: |-
+        Deletes a goal. Its open proposals are withdrawn (`rejected`); proposals already approved run to their end. The key's member needs `goals:Delete`.
+
+        **Idempotency:** a retry with the same `Idempotency-Key` returns what the first request did. The same key with a different request returns `409 IDEMPOTENCY_CONFLICT`.
+
+        **Scope:** `write`; from an AI app's key also `delete`.
+      operationId: deleteGoal
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 526
+      x-destructive: true
+      parameters:
+        - name: goal_id
+          in: path
+          required: true
+          description: "The goal's id (`goal_…`)."
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        204:
+          description: "Deleted."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+        400:
+          description: |-
+            `IDEMPOTENCY_KEY_REQUIRED`: the `Idempotency-Key` header is missing. Send a new unique value, such as a UUID, with every write.
+            `INVALID_IDEMPOTENCY_KEY`: the `Idempotency-Key` header is longer than 255 characters. Use a shorter value.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `write` scope, or it is an AI app's key without `delete`. Use a key with that scope, or reconnect the AI app with "Manage and delete" access.
+            `FORBIDDEN`: the member who created the key may not do this. Use a key created by an owner or admin, or one a policy allows.
+            `ACCESS_DENIED`: your organization's access policies do not allow `goals:Delete` on this goal (`detail` names the action). Ask an owner or admin to grant it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server. An owner can turn it on in the console under Organization › AI apps.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `NOT_FOUND`: no goal with this id in your organization.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        409:
+          description: |-
+            `CONFLICT`: the goal changed while this request was made. Retry.
+            `IDEMPOTENCY_CONFLICT`: the `Idempotency-Key` was used for a different request.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `GOALS_UNAVAILABLE`: goals are not available right now. Try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/goals/{goal_id}/proposals:
+    get:
+      tags:
+        - Goals
+      summary: List a goal's proposals
+      description: |-
+        The changes a goal proposed, newest first, in every state: `open` (waiting for a person), `approved`, `running` (its operation is under way), `done`, `failed`, `rejected`, `expired` (not approved within 24 hours) or `stale` (the resource changed, or may no longer be touched). `approvable` is true for an open proposal that can be approved; `new_instance` proposals are advice and never are.
+
+        **Scope:** `read`.
+      operationId: listGoalProposals
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 527
+      parameters:
+        - name: goal_id
+          in: path
+          required: true
+          description: "The goal's id (`goal_…`)."
+          schema:
+            type: string
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        200:
+          description: "The proposals."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoalProposalList"
+        400:
+          description: |-
+            `INVALID_CURSOR`: the cursor is not valid for this list. Start again without a cursor.
+            `INVALID_LIMIT`: `limit` is not a whole number from 1 to 100.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `read` scope. Use a key with that scope.
+            `FORBIDDEN`: the member who created the key may not do this. Use a key created by an owner or admin.
+            `ACCESS_DENIED`: your organization's access policies do not allow `goals:Read` on this goal (`detail` names the action). Ask an owner or admin to grant it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server. An owner can turn it on in the console under Organization › AI apps.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `NOT_FOUND`: no goal with this id in your organization.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `GOALS_UNAVAILABLE`: goals are not available right now. Try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
   /public/v1/iam/actions:
     get:
       tags:
@@ -37356,6 +38279,7 @@ components:
         - suggestion
         - source
         - as_of
+        - partner_recommendation
       properties:
         instance_id:
           type: string
@@ -37438,6 +38362,7 @@ components:
             - too_small
             - too_big
             - not_enough_data
+            - idle
         reason:
           type: string
           description: "Why, in one sentence."
@@ -37473,6 +38398,9 @@ components:
         as_of:
           type: string
           description: "When the figures were read (RFC 3339)."
+        partner_recommendation:
+          type: boolean
+          description: "True when our sizing partner's recommendation produced or agreed with this advice."
     InstanceActivity:
       type: object
       required:
@@ -38218,6 +39146,476 @@ components:
           type: integer
           description: "Snapshot storage in GB."
           minimum: 0
+    GoalTemplate:
+      type: object
+      description: "A kind's filled template. Which fields a kind takes is fixed: `instances` for every kind but `cleanup_storage`, `schedule` only for `stop_on_schedule`, `volumes` and `snapshots` only for `cleanup_storage`; a field a kind does not take is null or false."
+      required:
+        - instances
+        - schedule
+        - volumes
+        - snapshots
+      properties:
+        instances:
+          type:
+            - object
+            - "null"
+          description: "Which instances: exactly one of `all`, `instance_ids` or `tag_key`."
+          required:
+            - all
+            - instance_ids
+            - tag_key
+            - tag_value
+          properties:
+            all:
+              type: boolean
+              description: "Every instance of the organization. Not for a schedule."
+            instance_ids:
+              type: array
+              description: "At most 100 of your instances' ids."
+              items:
+                type: string
+            tag_key:
+              type:
+                - string
+                - "null"
+              description: "Instances carrying this tag."
+            tag_value:
+              type:
+                - string
+                - "null"
+              description: "With `tag_key`: only this value; any value when empty."
+        schedule:
+          type:
+            - object
+            - "null"
+          description: "A daily stop and start."
+          required:
+            - stop_at
+            - start_at
+            - time_zone
+            - days
+          properties:
+            stop_at:
+              type: string
+              description: "`HH:MM`, 24-hour, in `time_zone`."
+              example: "19:00"
+            start_at:
+              type: string
+              description: "`HH:MM`, 24-hour, in `time_zone`."
+              example: "07:00"
+            time_zone:
+              type: string
+              description: "An IANA time zone; your organization's (Africa/Lagos in Nigeria, UTC elsewhere) when left empty."
+              example: Africa/Lagos
+            days:
+              type: array
+              description: "The days it runs; every day when empty."
+              items:
+                type: string
+                enum:
+                  - mon
+                  - tue
+                  - wed
+                  - thu
+                  - fri
+                  - sat
+                  - sun
+        volumes:
+          type: boolean
+          description: "Propose deleting volumes unattached for 14 days."
+        snapshots:
+          type: boolean
+          description: "Propose deleting snapshots older than 30 days."
+    GoalTemplateInput:
+      type: object
+      additionalProperties: false
+      description: "A kind's template: see `POST /goals` for which fields each kind takes."
+      properties:
+        instances:
+          type: object
+          additionalProperties: false
+          description: "Exactly one of `all`, `instance_ids` or `tag_key`."
+          properties:
+            all:
+              type: boolean
+            instance_ids:
+              type: array
+              maxItems: 100
+              items:
+                type: string
+            tag_key:
+              type: string
+              maxLength: 128
+              example: env
+            tag_value:
+              type: string
+              maxLength: 256
+              example: dev
+        schedule:
+          type: object
+          additionalProperties: false
+          required:
+            - stop_at
+            - start_at
+          properties:
+            stop_at:
+              type: string
+              example: "19:00"
+            start_at:
+              type: string
+              example: "07:00"
+            time_zone:
+              type: string
+              example: Africa/Lagos
+            days:
+              type: array
+              items:
+                type: string
+                enum:
+                  - mon
+                  - tue
+                  - wed
+                  - thu
+                  - fri
+                  - sat
+                  - sun
+        volumes:
+          type: boolean
+        snapshots:
+          type: boolean
+    CreateGoalRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - kind
+        - template
+      properties:
+        name:
+          type: string
+          maxLength: 100
+          description: "1 to 100 characters, for you; it never reaches an action."
+          example: Dev VMs at night
+        kind:
+          type: string
+          enum:
+            - stop_on_schedule
+            - rightsize
+            - stop_idle
+            - cleanup_storage
+        template:
+          $ref: "#/components/schemas/GoalTemplateInput"
+        approval_mode:
+          type: string
+          description: "Defaults to `ask_every_change`."
+          enum:
+            - ask_every_change
+            - allow_low_risk
+            - allow_all
+    UpdateGoalRequest:
+      type: object
+      additionalProperties: false
+      description: "Set one or both."
+      properties:
+        status:
+          type: string
+          enum:
+            - active
+            - paused
+        approval_mode:
+          type: string
+          enum:
+            - ask_every_change
+            - allow_low_risk
+            - allow_all
+    DraftGoalRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - sentence
+      properties:
+        sentence:
+          type: string
+          maxLength: 500
+          description: "What you want, in one sentence."
+          example: Stop my dev VMs at 7pm on weekdays and start them at 7:30
+    ApproveGoalProposalRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - version
+      properties:
+        version:
+          type: integer
+          minimum: 1
+          description: "The proposal's `version` as you read it."
+    RejectGoalProposalRequest:
+      type: object
+      additionalProperties: false
+      description: "Empty."
+      properties: {}
+    Goal:
+      type: object
+      required:
+        - id
+        - name
+        - kind
+        - template
+        - approval_mode
+        - status
+        - paused_reason
+        - paused_action
+        - created_by
+        - created_at
+        - updated_at
+        - version
+      properties:
+        id:
+          type: string
+          description: "`goal_…`."
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+            - stop_on_schedule
+            - rightsize
+            - stop_idle
+            - cleanup_storage
+        template:
+          $ref: "#/components/schemas/GoalTemplate"
+        approval_mode:
+          type: string
+          enum:
+            - ask_every_change
+            - allow_low_risk
+            - allow_all
+        status:
+          type: string
+          enum:
+            - active
+            - paused
+        paused_reason:
+          type:
+            - string
+            - "null"
+          enum:
+            - paused_by_member
+            - creator_not_member
+            - creator_lacks_permission
+            - paused_by_pantech
+            - null
+        paused_action:
+          type:
+            - string
+            - "null"
+          description: "The permission the creator lost, for `creator_lacks_permission`."
+        created_by:
+          type: string
+          description: "The member who created it; changes made without asking run as them."
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        version:
+          type: integer
+    GoalList:
+      type: object
+      required:
+        - data
+        - next_cursor
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Goal"
+        next_cursor:
+          type:
+            - string
+            - "null"
+          description: "Always null: this list is returned whole (at most 20)."
+    GoalDraft:
+      type: object
+      required:
+        - name
+        - kind
+        - template
+        - approval_mode
+      properties:
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+            - stop_on_schedule
+            - rightsize
+            - stop_idle
+            - cleanup_storage
+        template:
+          $ref: "#/components/schemas/GoalTemplate"
+        approval_mode:
+          type: string
+          description: "Always `ask_every_change` in a draft."
+          enum:
+            - ask_every_change
+    GoalProposal:
+      type: object
+      required:
+        - id
+        - goal_id
+        - change
+        - resource
+        - current
+        - proposed
+        - target_plan
+        - monthly_effect
+        - risk
+        - state
+        - approvable
+        - expires_at
+        - decided_by
+        - decided_at
+        - auto_approved
+        - operation_id
+        - failure_code
+        - created_at
+        - updated_at
+        - version
+      properties:
+        id:
+          type: string
+          description: "`gprop_…`."
+        goal_id:
+          type: string
+        change:
+          type: string
+          description: "`new_instance` is advice: a smaller plan is a new instance only you can create."
+          enum:
+            - stop_instance
+            - start_instance
+            - resize_instance
+            - new_instance
+            - delete_volume
+            - delete_snapshot
+        resource:
+          type: object
+          required:
+            - type
+            - id
+            - name
+          properties:
+            type:
+              type: string
+              enum:
+                - instance
+                - volume
+                - snapshot
+            id:
+              type: string
+            name:
+              type: string
+        current:
+          type: string
+          description: "What it is now: a state (`running`, `unattached`) or a plan."
+        proposed:
+          type: string
+          description: "What it would be: a state (`stopped`, `deleted`) or a plan."
+        target_plan:
+          type:
+            - string
+            - "null"
+          description: "The plan a resize moves to, or the advice names."
+        monthly_effect:
+          type:
+            - object
+            - "null"
+          description: "What the change does to a month's bill, Pantech prices in your account's currency, before VAT; negative is a saving. Null when it cannot be priced, or when the key's member may not read billing (`billing:Read`)."
+          required:
+            - amount_minor
+            - currency
+          properties:
+            amount_minor:
+              type: integer
+              format: int64
+              description: "Minor units: kobo for NGN, cents for USD."
+            currency:
+              type: string
+              enum:
+                - NGN
+                - USD
+        risk:
+          type: string
+          enum:
+            - low
+            - medium
+            - high
+        state:
+          type: string
+          enum:
+            - open
+            - approved
+            - running
+            - done
+            - failed
+            - rejected
+            - expired
+            - stale
+        approvable:
+          type: boolean
+          description: "True for an open proposal that can be approved now."
+        expires_at:
+          type: string
+          format: date-time
+          description: "24 hours after it was made."
+        decided_by:
+          type:
+            - string
+            - "null"
+          description: "Who approved or rejected it; `system:goals` when it was withdrawn."
+        decided_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+        auto_approved:
+          type: boolean
+          description: "It ran without asking, as the goal's creator."
+        operation_id:
+          type:
+            - string
+            - "null"
+          description: "The one operation it ran."
+        failure_code:
+          type:
+            - string
+            - "null"
+          description: "Why it failed, such as `not_permitted`, `instance_busy`, `resource_gone` or `operation_failed`."
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        version:
+          type: integer
+          description: "Name it when approving."
+    GoalProposalList:
+      type: object
+      required:
+        - data
+        - next_cursor
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/GoalProposal"
+        next_cursor:
+          type:
+            - string
+            - "null"
+          description: "Pass as `cursor` for the next page; null on the last."
     Problem:
       type: object
       description: "Every error is an RFC 9457 problem document (`application/problem+json`)."
@@ -39160,6 +40558,141 @@ components:
               cost_minor:
                 type: integer
                 format: int64
+    ResourceMap:
+      type: object
+      required:
+        - nodes
+        - edges
+        - partial
+      properties:
+        nodes:
+          type: array
+          description: Every resource on the map, by kind and then name.
+          items:
+            $ref: "#/components/schemas/ResourceMapNode"
+        edges:
+          type: array
+          description: The links between nodes. Both ends of every edge are in `nodes`.
+          items:
+            $ref: "#/components/schemas/ResourceMapEdge"
+        partial:
+          type: array
+          description: "The kinds that could not be read in time and are missing from `nodes`, and `traffic` when the measured edges are missing. Empty when the map is complete."
+          items:
+            type: string
+            enum:
+              - instance
+              - volume
+              - network
+              - subnet
+              - public_ip
+              - load_balancer
+              - database
+              - bucket
+              - kubernetes_cluster
+              - function
+              - traffic
+    ResourceMapNode:
+      type: object
+      required:
+        - id
+        - kind
+        - name
+        - status
+        - zone
+        - monthly_cost
+      properties:
+        id:
+          type: string
+          description: "The resource's id."
+        kind:
+          type: string
+          enum:
+            - instance
+            - volume
+            - network
+            - subnet
+            - public_ip
+            - load_balancer
+            - database
+            - bucket
+            - kubernetes_cluster
+            - function
+        name:
+          type: string
+          description: "The resource's name; a public IP's is its address."
+        status:
+          type: string
+          description: "The resource's state as its own endpoint reports it, such as `running`, `stopped` or `active`."
+        zone:
+          type:
+            - string
+            - "null"
+          description: "The zone the resource is in; null for a bucket, which belongs to a region."
+        monthly_cost:
+          type:
+            - object
+            - "null"
+          description: "What the resource has cost this calendar month so far, before VAT; null when billing could not answer in time or the key's member may not read billing."
+          required:
+            - amount_minor
+            - currency
+          properties:
+            amount_minor:
+              type: integer
+              format: int64
+              description: "Minor units: kobo for NGN, cents for USD."
+            currency:
+              type: string
+              enum:
+                - NGN
+                - USD
+    ResourceMapEdge:
+      type: object
+      required:
+        - from
+        - to
+        - kind
+        - how_known
+        - bytes_from_to
+        - bytes_to_from
+      properties:
+        from:
+          type: string
+          description: A node's id.
+        to:
+          type: string
+          description: A node's id.
+        kind:
+          type: string
+          description: |-
+            `attached_to`: a volume attached to an instance. `in_subnet`: an instance, load balancer or Kubernetes cluster in a subnet. `in_network`: a subnet in its VPC network, or something placed in a network without a subnet. `ip_of`: a public IP on an instance or a load balancer. `targets`: a load balancer sending traffic to an instance. `database_network`: a managed database in a subnet. `traffic`: two of your instances exchanged data over the last 24 hours.
+          enum:
+            - attached_to
+            - in_subnet
+            - in_network
+            - ip_of
+            - targets
+            - database_network
+            - traffic
+        how_known:
+          type: string
+          description: "`configured` from the resources' settings, `measured` from the traffic recorded over the last 24 hours."
+          enum:
+            - configured
+            - measured
+        bytes_from_to:
+          type:
+            - integer
+            - "null"
+          format: int64
+          description: "Bytes `from` sent `to` over the last 24 hours; null on a configured edge."
+        bytes_to_from:
+          type:
+            - integer
+            - "null"
+          format: int64
+          description: "Bytes `to` sent back to `from` over the last 24 hours; null on a configured edge."
     CreateCreditPurchaseRequest:
       type: object
       additionalProperties: false
@@ -42024,6 +43557,8 @@ components:
         - source_list_monthly_minor
         - source_list_servers
         - source_list_unpriced
+        - source_list_hidden_reason
+        - source_bill_hidden_reason
       properties:
         currency:
           type: string
@@ -42063,7 +43598,7 @@ components:
             - whole_account
         source_list_priced:
           type: boolean
-          description: "True when every planned server's source machine was priced at its provider's public on-demand list price."
+          description: "True when every planned server's source machine was priced at its provider's public on-demand list price, and Pantech's monthly estimate for the same servers is lower."
         source_list_monthly_minor:
           type:
             - integer
@@ -42075,6 +43610,22 @@ components:
         source_list_unpriced:
           type: integer
           description: "Planned servers with no list price (an unsupported provider or an unknown machine type); they are never estimated."
+        source_list_hidden_reason:
+          type:
+            - string
+            - "null"
+          enum:
+            - pantech_not_cheaper
+            - null
+          description: "Why a list price that was found is not given: `pantech_not_cheaper` when Pantech's monthly estimate for the same servers is not lower, or cannot be read right now. The other cloud's price is shown only where Pantech is cheaper. Null when nothing was hidden; the server counts are given either way."
+        source_bill_hidden_reason:
+          type:
+            - string
+            - "null"
+          enum:
+            - pantech_not_cheaper
+            - null
+          description: "Why the source's bill, read from the customer's cloud, is not given: `pantech_not_cheaper` when Pantech's monthly estimate, priced by billing in the bill's own currency, is not lower, or cannot be priced in that currency right now. Then source_monthly_minor is null; source_known, source_currency and source_months stay. The other cloud's figure is shown only where Pantech is cheaper. Null when nothing was hidden."
     MigrationSummary:
       type: object
       required:

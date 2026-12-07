@@ -28,7 +28,7 @@ import (
 )
 
 // Version is this SDK's version. It goes into the default User-Agent.
-const Version = "0.13.0"
+const Version = "0.14.0"
 
 // DefaultBaseURL is the production public API. Every path is relative to it.
 const DefaultBaseURL = "https://api.pantechdynamics.com/public/v1"
@@ -83,6 +83,8 @@ type Client struct {
 	Certificates        *CertificatesService
 	ObjectStorage       *ObjectStorageService
 	Buckets             *BucketsService
+	ResourceMap         *ResourceMapService
+	Goals               *GoalsService
 	Operations          *OperationsService
 
 	baseURL    string
@@ -216,6 +218,8 @@ func NewClient(opts ...Option) (*Client, error) {
 	c.Certificates = &CertificatesService{c}
 	c.ObjectStorage = &ObjectStorageService{c}
 	c.Buckets = &BucketsService{c}
+	c.ResourceMap = &ResourceMapService{c}
+	c.Goals = &GoalsService{c}
 	c.Operations = &OperationsService{c}
 	return c, nil
 }
@@ -227,9 +231,10 @@ func (c *Client) BaseURL() string { return c.baseURL }
 type RequestOption func(*requestOptions)
 
 type requestOptions struct {
-	idempotencyKey string
-	noRetry        bool
-	headers        http.Header
+	idempotencyKey   string
+	noIdempotencyKey bool
+	noRetry          bool
+	headers          http.Header
 }
 
 // WithIdempotencyKey sends key as the Idempotency-Key instead of a new random
@@ -237,6 +242,12 @@ type requestOptions struct {
 // returns the original result for a key it has seen.
 func WithIdempotencyKey(key string) RequestOption {
 	return func(o *requestOptions) { o.idempotencyKey = key }
+}
+
+// withoutIdempotencyKey sends a write without an Idempotency-Key, for the
+// few routes that make nothing and take none, such as drafting a goal.
+func withoutIdempotencyKey() RequestOption {
+	return func(o *requestOptions) { o.noIdempotencyKey = true }
 }
 
 // WithRequestHeader sets a header on this call only. It is applied last, so it
@@ -273,8 +284,9 @@ func WithNoRetry() RequestOption {
 // raw body.
 //
 // POST, PUT, PATCH and DELETE carry an Idempotency-Key, the same one on every
-// retry. Network errors, 429 (after Retry-After), 500, 502, 503 and 504 are
-// retried with jittered backoff, except on the routes the API does not replay
+// retry; Goals.Draft, which makes nothing, sends none. Network errors, 429
+// (after Retry-After), 500, 502, 503 and 504 are retried with jittered
+// backoff, except on the routes the API does not replay
 // (creating or deleting an SSH key, opening an instance console, rotating an
 // instance's Dynamic IP, testing, deleting, rotating the secret of or
 // redelivering a webhook, and non-replaying object storage actions such as
@@ -290,13 +302,18 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
+	if err := checkPath(path); err != nil {
+		return err
+	}
 
 	payload, contentType, err := encodeBody(body)
 	if err != nil {
 		return err
 	}
 	key := ro.idempotencyKey
-	if key == "" && isWrite(method) {
+	if ro.noIdempotencyKey {
+		key = ""
+	} else if key == "" && isWrite(method) {
 		if key, err = newIdempotencyKey(); err != nil {
 			return err
 		}
@@ -323,7 +340,10 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 			status = res.status
 			retryAfter = parseRetryAfter(res.header.Get("Retry-After"), time.Now())
 		}
-		if !ro.noRetry && attempt < c.maxRetries && shouldRetry(replays, status, err) {
+		// A wait longer than maxRetryAfter (a daily bound, such as goal
+		// drafts) is not slept through: retrying sooner would only be refused
+		// again, so the error, with its RetryAfter, is returned at once.
+		if !ro.noRetry && attempt < c.maxRetries && retryAfter <= maxRetryAfter && shouldRetry(replays, status, err) {
 			if err := c.sleep(ctx, c.backoff(attempt, retryAfter)); err != nil {
 				return fmt.Errorf("pantech: %s %s: %w", method, path, err)
 			}
@@ -455,4 +475,20 @@ func isWrite(method string) bool {
 		return true
 	}
 	return false
+}
+
+// checkPath refuses a path with a "." or ".." segment. Ids are escaped with
+// url.PathEscape, which leaves dots alone, and a URL parser on the way may
+// resolve such a segment, so an id of ".." could otherwise send a call to
+// another route.
+func checkPath(path string) error {
+	if p, _, ok := strings.Cut(path, "?"); ok {
+		path = p
+	}
+	for _, seg := range strings.Split(path, "/") {
+		if seg == "." || seg == ".." {
+			return fmt.Errorf("pantech: %q is not a valid id: a path segment may not be %q", seg, seg)
+		}
+	}
+	return nil
 }

@@ -364,3 +364,38 @@ const (
 	// Billing is not answering right now: wait a few seconds, then retry (503).
 	CodeBillingUnavailable = "BILLING_UNAVAILABLE"
 )
+
+// Problem codes of goals and their proposals. Branch on them with IsCode.
+const (
+	// Too many requests, or (goal drafts) the organization drafted 5 goals
+	// in the last minute or 100 in the last day: wait Error.RetryAfter (429).
+	CodeRateLimited = "RATE_LIMITED"
+	// The key lacks the scope this needs, such as an AI app's key without
+	// delete approving a delete (403).
+	CodeInsufficientScope = "INSUFFICIENT_SCOPE"
+	// Goals are not available right now: try again later (503).
+	CodeGoalsUnavailable = "GOALS_UNAVAILABLE"
+	// Drafting a goal from a sentence is not available right now; everything
+	// else about goals works: choose a kind and fill in its fields (503).
+	CodeGoalPlannerUnavailable = "GOAL_PLANNER_UNAVAILABLE"
+	// The sentence could not be turned into a goal: say it another way, or
+	// choose a kind and fill in its fields (422).
+	CodeGoalDraftInvalid = "GOAL_DRAFT_INVALID"
+	// The organization already has 20 goals: delete one first (403).
+	CodeGoalLimitReached = "GOAL_LIMIT_REACHED"
+	// Only the goal's creator can let it run changes without asking (403).
+	CodeGoalModeCreatorOnly = "GOAL_MODE_CREATOR_ONLY"
+	// Pantech paused this goal, and only Pantech support resumes it; its
+	// proposals cannot be approved, though they can still be rejected (409).
+	CodeGoalPausedByPantech = "GOAL_PAUSED_BY_PANTECH"
+	// The resource changed since the change was proposed, or the version is
+	// not the proposal's current one: read the goal's proposals again (409).
+	CodeProposalStale = "PROPOSAL_STALE"
+	// The proposal is more than 24 hours old (409).
+	CodeProposalExpired = "PROPOSAL_EXPIRED"
+	// The proposal was already approved, rejected or closed (409).
+	CodeProposalAlreadyDecided = "PROPOSAL_ALREADY_DECIDED"
+	// The proposal is advice (new_instance) and cannot be approved; reject it
+	// to dismiss it (409).
+	CodeProposalNotApprovable = "PROPOSAL_NOT_APPROVABLE"
+)

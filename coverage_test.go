@@ -393,6 +393,16 @@ var operationMethods = map[string]any{
 	"createBucketDomain":                (*BucketsService).CreateDomain,
 	"updateBucketDomain":                (*BucketsService).UpdateDomain,
 	"deleteBucketDomain":                (*BucketsService).DeleteDomain,
+	"getResourceMap":                    (*ResourceMapService).Get,
+	"listGoals":                         (*GoalsService).List,
+	"createGoal":                        (*GoalsService).Create,
+	"draftGoal":                         (*GoalsService).Draft,
+	"getGoal":                           (*GoalsService).Get,
+	"updateGoal":                        (*GoalsService).Update,
+	"deleteGoal":                        (*GoalsService).Delete,
+	"listGoalProposals":                 (*GoalsService).ListProposals,
+	"approveGoalProposal":               (*GoalsService).ApproveProposal,
+	"rejectGoalProposal":                (*GoalsService).RejectProposal,
 	"getOperation":                      (*OperationsService).Get,
 	"streamOperation":                   (*OperationsService).Stream,
 }
@@ -445,6 +455,12 @@ var notInSDK = map[string]string{
 	"terminateAgentSession":    "agent sessions: MCP-connected AI apps only",
 	"getAgentSessionReport":    "agent sessions: MCP-connected AI apps only",
 	"setUpInstanceAgent":       "agent sessions: MCP-connected AI apps only",
+}
+
+// noIdempotencyKey are the writes the spec marks x-no-idempotency-key that the
+// SDK sends without one, because they make nothing.
+var noIdempotencyKey = map[string]bool{
+	"draftGoal": true,
 }
 
 // specOperation is one operation read from the spec.
@@ -592,7 +608,10 @@ func TestSpecRoutes(t *testing.T) {
 		if r.Method != op.method || !want.MatchString(r.URL.Path) {
 			t.Errorf("%s: sent %s %s, want %s %s", id, r.Method, r.URL.Path, op.method, op.path)
 		}
-		if isWrite(r.Method) && r.Header.Get("Idempotency-Key") == "" {
+		switch key := r.Header.Get("Idempotency-Key"); {
+		case noIdempotencyKey[id] && key != "":
+			t.Errorf("%s: sent an Idempotency-Key, want none", id)
+		case !noIdempotencyKey[id] && isWrite(r.Method) && key == "":
 			t.Errorf("%s: write sent without an Idempotency-Key", id)
 		}
 	}
