@@ -4255,7 +4255,7 @@ paths:
       description: |-
         Places a paid order to register a domain. The price is fixed now (`order.amount_minor`); it is taken from your organization's credit before the registry is asked, and a failed order returns it (`refunded: true`). Without enough credit the order becomes `awaiting_payment` within seconds and waits an hour: in US dollars your saved card is charged the difference (a `payment_url` appears only if your bank asks you to confirm the payment); in naira, add credit and the order is paid from it. `POST /domain-orders/{order_id}/retry-payment` tries again at once. Unpaid after the hour it fails with `insufficient_credit` and nothing is charged. Follow the order at `GET /domain-orders/{order_id}`: it goes `pending` → `paid` → `submitted` → `succeeded` | `failed`, and the domain becomes `active`, with a Pantech zone it is delegated to.
 
-        Privacy protection and the transfer lock are on by default. The registry emails the registrant to verify their address; an unverified registrant is suspended after 15 days. At most 20 orders a day per organization. Owners and admins only.
+        Privacy protection and the transfer lock are on by default. Privacy is priced on its own where the TLD's `privacy_minor` is above 0: it adds `privacy_minor` for each year to the order (`order.privacy_minor`), and `privacy: false` leaves it out. The registry emails the registrant to verify their address; an unverified registrant is suspended after 15 days. At most 20 orders a day per organization. Owners and admins only.
 
         **`.ng` domains:** For `.ng` and its second levels (`com.ng`, `org.ng`, `net.ng`, `name.ng`, `mobi.ng`, `i.ng`): `state` and `postal_code` are required, a `name.ng` registrant must be `type: person`, and privacy is always on (`privacy: false` is `422 VALIDATION_FAILED` on `privacy`, code `PRIVACY_ALWAYS_ON`). A contact that breaks these rules is `422 VALIDATION_FAILED` on `contact.state`, `contact.postal_code` or `contact.type`, before anything is charged.
 
@@ -4766,7 +4766,7 @@ paths:
         - Domains
       summary: Change a domain's settings
       description: |-
-        Turns auto-renew, the transfer lock and privacy protection on or off; fields you leave out keep their value. With auto-renew on, Pantech renews for one year 30 days before expiry, paid from credit. Lock and privacy changes are applied at the registry within minutes (`settings_pending`). Owners and admins only.
+        Turns auto-renew, the transfer lock and privacy protection on or off; fields you leave out keep their value. Turning privacy off is free (nothing is refunded, and it is not charged at the next renewal). Turning it on here works only where it is free; where the TLD's `privacy_minor` is above 0 it is `409 DOMAIN_PRIVACY_PAYMENT_REQUIRED`: buy it with `POST /domains/{domain_id}/privacy`. With auto-renew on, Pantech renews for one year 30 days before expiry, paid from credit. Lock and privacy changes are applied at the registry within minutes (`settings_pending`). Owners and admins only.
 
         **Idempotency:** the same request applied twice leaves the domain the same.
 
@@ -4837,6 +4837,7 @@ paths:
                 $ref: "#/components/schemas/Problem"
         409:
           description: |-
+            `DOMAIN_PRIVACY_PAYMENT_REQUIRED`: turning privacy on for this domain is charged. Use `POST /domains/{domain_id}/privacy`.
             `DOMAIN_NOT_CONFIGURABLE`: the domain is not active.
             `CONFLICT`: the domain was changed at the same time. Get it again and retry.
           content:
@@ -5438,7 +5439,7 @@ paths:
         - Domains
       summary: Renew a domain
       description: |-
-        Places a paid order to renew the domain for `years` (default 1): `renew_minor × years`, taken from credit before the registry is asked. A registration may not run more than 10 years ahead. Owners and admins only.
+        Places a paid order to renew the domain for `years` (default 1): `renew_minor × years`, plus `privacy_minor × years` while privacy is on (`order.privacy_minor`), taken from credit before the registry is asked. A registration may not run more than 10 years ahead. Owners and admins only.
 
         **Idempotency:** a retry with the same `Idempotency-Key` returns the original order.
 
@@ -5542,6 +5543,114 @@ paths:
             `VALIDATION_FAILED`: a field is invalid. Each entry of `errors` names the `field` and its `code`:
             `years` `INVALID_YEARS`: send 1 to 10, keeping the registration within 10 years; some endings (the `.ng` family among them) renew for at most 5 years at a time for organizations billed in naira.
             `UNKNOWN_FIELD`: the body has a field this endpoint does not take (named in `field`). Remove it or fix its spelling.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `DOMAINS_UNAVAILABLE`: domains are not sold on this deployment yet, or not to this organization until its billing is set up. Try again later, or finish billing setup in the console.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/domains/{domain_id}/privacy:
+    post:
+      tags:
+        - Domains
+      summary: Turn a domain's privacy on
+      description: |-
+        Turns privacy (ID protection, which hides the registrant's details from public lookups) on for a domain you hold. Where its TLD's `privacy_minor` is above 0, privacy is bought for one year: this places a `privacy` order for `privacy_minor`, taken from credit (VAT included where applicable) before the registry is asked, and privacy is turned on once it is paid; without enough credit the order waits for payment like any order (see `DomainOrder`). It then renews with the domain, adding `privacy_minor` a year, until you turn it off. Where privacy is free, or still on at the registry because turning it off has not been applied yet, it is turned on at no charge and `order` is null. Either way the answer is `202`. Turning privacy off is `PATCH /domains/{domain_id}` with `privacy: false`: free, nothing is refunded, and it is not charged at the next renewal. Owners and admins only.
+
+        **Idempotency:** a retry with the same `Idempotency-Key` returns the original order.
+
+        **Scope:** `write`.
+      operationId: enableDomainPrivacy
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 194
+      parameters:
+        - name: domain_id
+          in: path
+          required: true
+          description: "The domain's id (`dom_…`)."
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        202:
+          description: "The domain and the privacy order, which turns privacy on once it is paid; or, where privacy was turned on at no charge, the domain (`settings_pending` while it is applied) and `order` null."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+            Location:
+              description: "The order's URL."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DomainPrivacyChange"
+        400:
+          description: |-
+            `IDEMPOTENCY_KEY_REQUIRED`: the `Idempotency-Key` header is missing. Send a new unique value, such as a UUID, with every write.
+            `INVALID_IDEMPOTENCY_KEY`: the `Idempotency-Key` header is longer than 255 characters. Use a shorter value.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `write` scope. Use a key with that scope.
+            `FORBIDDEN`: the member who created the key is not an owner or admin. Use a key created by one.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server. An owner can turn it on in the console under Organization › AI apps.
+            `DOMAIN_ORDER_LIMIT_REACHED`: your organization placed 20 domain orders in 24 hours. Try again tomorrow.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `DOMAIN_NOT_FOUND`: no domain with this id in your organization. List your domains to find it.
+            `RESOURCE_NOT_FOUND`: the id is not a domain id (`dom_…`). Check the id.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        409:
+          description: |-
+            `IDEMPOTENCY_CONFLICT`: this `Idempotency-Key` was already used for a different request. Use a new key.
+            `DOMAIN_ORDER_IN_FLIGHT`: another order for this domain is still running. Wait for it.
+            `DOMAIN_NOT_CONFIGURABLE`: the domain is not active.
+            `DOMAIN_PRIVACY_NOT_SOLD`: privacy cannot be added to this domain right now (its price includes privacy only when the domain is registered or renewed). Try again later, or contact support.
+            `ACCOUNT_SUSPENDED`: the account is suspended or has an overdue invoice, so nothing new can be added. Pay the invoice under Billing in the console, then try again.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        422:
+          description: |-
+            `TLD_NOT_SOLD`: Pantech no longer sells this TLD.
           content:
             "application/problem+json":
               schema:
@@ -5846,6 +5955,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `name` must be 3 to 63 lowercase letters, digits and hyphens, starting and ending with a letter or digit; `quota_bytes` must be 0 or positive; at most 20 `public_prefixes`, each at most 512 characters.
@@ -6029,6 +6140,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: send `quota_bytes`, `versioning`, `public_prefixes` or several; a bucket with object lock keeps versioning on.
@@ -6302,6 +6415,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `name` must be 1 to 64 letters, digits, `-`, `_` or `.`; name at most 100 `buckets`, each once.
@@ -6455,6 +6570,8 @@ paths:
           content:
             "application/problem+json":
               schema: {$ref: "#/components/schemas/Problem"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "`VALIDATION_FAILED`: `block_public_access` is required."
           content:
@@ -6656,6 +6773,8 @@ paths:
                   url: {type: string}
                   expires_in_seconds: {type: integer}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/objects/upload:
     put:
@@ -6697,6 +6816,8 @@ paths:
                   public_source: {type: string, enum: [private, object, bucket_prefix]}
                   public_url: {type: string}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/objects/upload-url:
     post:
@@ -6733,6 +6854,8 @@ paths:
                   url: {type: string}
                   expires_in_seconds: {type: integer}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/objects/upload-form:
     post:
@@ -6791,6 +6914,8 @@ paths:
           content:
             "application/problem+json":
               schema: {$ref: "#/components/schemas/Problem"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "`VALIDATION_FAILED`: give exactly one of `key` and `key_prefix`; `max_bytes`, `min_bytes`, `expires_in_seconds` or `content_type` is out of range."
           content:
@@ -6834,6 +6959,8 @@ paths:
                 properties:
                   prefix: {type: string}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/objects/copy:
     post:
@@ -6881,6 +7008,8 @@ paths:
                   public_source: {type: string, enum: [private, object, bucket_prefix]}
                   public_url: {type: string}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/objects/delete:
     post:
@@ -6932,6 +7061,8 @@ paths:
                         code: {type: string}
                         locked: {type: boolean}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/objects/tags:
     put:
@@ -6981,6 +7112,8 @@ paths:
                         key: {type: string}
                         value: {type: string}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/objects/lock:
     put:
@@ -7019,6 +7152,8 @@ paths:
                 properties:
                   ok: {type: boolean}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/objects/visibility:
     put:
@@ -7058,6 +7193,8 @@ paths:
                   public_source: {type: string, enum: [private, object, bucket_prefix]}
                   public_url: {type: string}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/objects/restore-version:
     post:
@@ -7097,6 +7234,8 @@ paths:
                   etag: {type: string}
                   last_modified: {type: string}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/objects/multipart:
     get:
@@ -7169,6 +7308,8 @@ paths:
                   mode: {type: string}
                   part_size_bytes: {type: integer, format: int64}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/objects/multipart/sign-part:
     post:
@@ -7206,6 +7347,8 @@ paths:
                   url: {type: string}
                   expires_in_seconds: {type: integer}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/objects/multipart/sign-parts:
     post:
@@ -7253,6 +7396,8 @@ paths:
                         url: {type: string}
                   expires_in_seconds: {type: integer}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/objects/multipart/part:
     put:
@@ -7288,6 +7433,8 @@ paths:
                   part_number: {type: integer}
                   etag: {type: string}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/objects/multipart/complete:
     post:
@@ -7337,6 +7484,8 @@ paths:
                   public_source: {type: string, enum: [private, object, bucket_prefix]}
                   public_url: {type: string}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/objects/multipart/abort:
     post:
@@ -7363,6 +7512,8 @@ paths:
       responses:
         204: {description: Upload aborted.}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/cors:
     get:
@@ -7451,6 +7602,8 @@ paths:
                         expose_headers: {type: array, items: {type: string}}
                         max_age_seconds: {type: integer}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/lifecycle:
     get:
@@ -7542,6 +7695,8 @@ paths:
                         abort_incomplete_multipart_days: {type: integer}
                         expired_object_delete_marker: {type: boolean}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/tags:
     get:
@@ -7618,6 +7773,8 @@ paths:
                         key: {type: string}
                         value: {type: string}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/object-lock:
     get:
@@ -7682,6 +7839,8 @@ paths:
                   days: {type: integer}
                   years: {type: integer}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/shared:
     get:
@@ -7765,6 +7924,8 @@ paths:
             application/json:
               schema: {type: object}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/shares/{share_id}:
     delete:
@@ -7844,6 +8005,8 @@ paths:
             application/json:
               schema: {type: object}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/notifications/{notification_id}:
     patch:
@@ -7876,6 +8039,8 @@ paths:
             application/json:
               schema: {type: object}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
     delete:
       tags: [Object storage]
@@ -7953,6 +8118,8 @@ paths:
             application/json:
               schema: {type: object}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
   /public/v1/buckets/{bucket_id}/domains/{domain_id}:
     patch:
@@ -7986,6 +8153,8 @@ paths:
             application/json:
               schema: {type: object}
         401: {$ref: "#/components/responses/Unauthenticated"}
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429: {$ref: "#/components/responses/RateLimited"}
     delete:
       tags: [Object storage]
@@ -8138,6 +8307,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: a field is invalid. Each entry of `errors` names the `field` and its `code`:
@@ -8307,6 +8478,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `auth` must be `public` or `key`, and `max_concurrency` from 1 to the organization's limit; send at least one of them.
@@ -8678,6 +8851,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `name` must be 1 to 63 lowercase letters, digits and hyphens, starting with a letter.
@@ -9181,6 +9356,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: a field is invalid. Each entry of `errors` names the `field` and its `code`:
@@ -9811,6 +9988,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: a field is invalid. Each entry of `errors` names the `field` and its `code`:
@@ -9927,6 +10106,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: a field is invalid. Each entry of `errors` names the `field` and its `code`:
@@ -11388,7 +11569,7 @@ paths:
         409:
           description: |-
             `ACCOUNT_SUSPENDED`: an invoice is overdue, or the organization was suspended for non-payment. Pay the outstanding invoice in the console, then retry.
-            `INVALID_RESOURCE_STATE`: the instance cannot do this in its current state, for example while it is being created or deleted. Wait for its current operation to finish, then retry.
+            `INVALID_RESOURCE_STATE`: the instance cannot do this in its current state, for example while it is being created or deleted, or while another start, stop, restart or rebuild of it is still running. Wait for its current operation to finish, then retry.
             `CONCURRENT_UPDATE`: the resource changed while this request was being processed. Retry the request; if it repeats, read the resource first.
           content:
             "application/problem+json":
@@ -11492,7 +11673,7 @@ paths:
           description: |-
             `ACCOUNT_SUSPENDED`: an invoice is overdue, or the organization was suspended for non-payment. Pay the outstanding invoice in the console, then retry.
             `ACCOUNT_NOT_ACTIVE`: the organization's billing account is not active yet. Finish billing setup in the console (verify the organization and add a payment method), then retry.
-            `INVALID_RESOURCE_STATE`: the instance cannot do this in its current state, for example while it is being created or deleted. Wait for its current operation to finish, then retry.
+            `INVALID_RESOURCE_STATE`: the instance cannot do this in its current state, for example while it is being created or deleted, or while another start, stop, restart or rebuild of it is still running. Wait for its current operation to finish, then retry.
             `INSTANCE_HAS_DYNAMIC_IP`: the instance has a dynamic IP on. Turn it off (`DELETE /public/v1/instances/{instance_id}/address-rotation`), then retry.
             `CONCURRENT_UPDATE`: the resource changed while this request was being processed. Retry the request; if it repeats, read the resource first.
           content:
@@ -13354,7 +13535,7 @@ paths:
         409:
           description: |-
             `ACCOUNT_SUSPENDED`: an invoice is overdue, or the organization was suspended for non-payment. Pay the outstanding invoice in the console, then retry.
-            `INVALID_RESOURCE_STATE`: the instance cannot do this in its current state, for example while it is being created or deleted. Wait for its current operation to finish, then retry.
+            `INVALID_RESOURCE_STATE`: the instance cannot do this in its current state, for example while it is being created or deleted, or while another start, stop, restart or rebuild of it is still running. Wait for its current operation to finish, then retry.
             `CONCURRENT_UPDATE`: the resource changed while this request was being processed. Retry the request; if it repeats, read the resource first.
           content:
             "application/problem+json":
@@ -13450,7 +13631,7 @@ paths:
                 $ref: "#/components/schemas/Problem"
         409:
           description: |-
-            `INVALID_RESOURCE_STATE`: the instance cannot do this in its current state, for example while it is being created or deleted. Wait for its current operation to finish, then retry.
+            `INVALID_RESOURCE_STATE`: the instance cannot do this in its current state, for example while it is being created or deleted, or while another start, stop, restart or rebuild of it is still running. Wait for its current operation to finish, then retry.
             `CONCURRENT_UPDATE`: the resource changed while this request was being processed. Retry the request; if it repeats, read the resource first.
           content:
             "application/problem+json":
@@ -15533,6 +15714,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `instance_id` `REQUIRED`, or `INSTANCE_NOT_IN_NETWORK` (the instance must be in the address's private network). With no `errors` entry: the platform refused the request, for example because the instance is deleted.
@@ -17270,6 +17453,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: "`VALIDATION_FAILED`: `INVALID_KUBERNETES_MANIFEST` on `manifest`, or `REQUIRED`."
           content:
@@ -17402,6 +17587,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         "422":
           description: "`VALIDATION_FAILED`."
           content:
@@ -17576,6 +17763,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "Validation error."
           content:
@@ -17649,6 +17838,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "Validation error."
           content:
@@ -17825,6 +18016,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429:
           $ref: "#/components/responses/RateLimited"
         503:
@@ -17886,6 +18079,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "Validation error."
           content:
@@ -20797,6 +20992,7 @@ paths:
         409:
           description: |-
             `SNAPSHOT_NAME_TAKEN`: this volume already has a snapshot with that name. Choose a different name.
+            `VOLUME_NOT_READY`: this volume has never been attached to an instance, so it holds no data to snapshot yet. Attach it to an instance, then retry.
             `ACCOUNT_SUSPENDED`: an invoice is overdue, or the organization was suspended for non-payment. Pay the outstanding invoice in the console, then retry.
             `INVALID_RESOURCE_STATE`: the volume cannot do this in its current state, for example while it is being created or deleted. Wait for its current operation to finish, then retry.
             `CONCURRENT_UPDATE`: the resource changed while this request was being processed. Retry the request; if it repeats, read the resource first.
@@ -22029,6 +22225,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: a field is invalid; `errors` names it.
@@ -22260,6 +22458,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `text` must be 1 to 16000 characters.
@@ -22374,6 +22574,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `tool` or its fields are invalid; `errors` names it.
@@ -22649,6 +22851,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `decision` must be allow or deny, `scope` once or session.
@@ -22932,6 +23136,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "`VALIDATION_FAILED`: a field is invalid; `errors` names it. `provider` must be `aws`."
           content:
@@ -23078,6 +23284,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "`VALIDATION_FAILED`: a field is invalid; `errors` names it. `role_arn` must be the stack's RoleArn output, like `arn:aws:iam::123456789012:role/name`."
           content:
@@ -23483,6 +23691,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "`VALIDATION_FAILED`: a field is invalid; `errors` names it. `region` must be a Pantech region code."
           content:
@@ -23629,6 +23839,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "`VALIDATION_FAILED`: a field is invalid; `errors` names it."
           content:
@@ -23773,6 +23985,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "`VALIDATION_FAILED`: `key` names no item (`UNKNOWN_ITEM`), or the change doesn't apply to it (`INVALID_TARGET`)."
           content:
@@ -23983,6 +24197,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "`VALIDATION_FAILED`: `buckets` must name 1 to 50 buckets, each once; `role_arn` must be a role in the connected account."
           content:
@@ -24120,6 +24336,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "`VALIDATION_FAILED`: name the source bucket, and exactly one of `destination_bucket_name` (a valid bucket name) and `destination_bucket_id`."
           content:
@@ -24338,6 +24556,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429:
           $ref: "#/components/responses/RateLimited"
         503:
@@ -24600,6 +24820,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "`VALIDATION_FAILED`: `keys` must name 1 to 50 items."
           content:
@@ -24977,6 +25199,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "`VALIDATION_FAILED`: `item_key` names no item (`UNKNOWN_ITEM`) or not a database (`NOT_A_DATABASE`); `destination_database_id` names no database (`DATABASE_NOT_FOUND`) or one with another engine (`ENGINE_MISMATCH`); or `source_ref`, `target_database` or `mode` is invalid."
           content:
@@ -25468,6 +25692,8 @@ paths:
             "application/problem+json":
               schema:
                 "$ref": "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "`VALIDATION_FAILED`: `item_key` names no cluster item, or the item is excluded or blocked; a namespace name is invalid."
           content:
@@ -25699,6 +25925,8 @@ paths:
             "application/problem+json":
               schema:
                 "$ref": "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "`VALIDATION_FAILED`: `allow_privileged` names an object the policy did not refuse."
           content:
@@ -25909,6 +26137,8 @@ paths:
             "application/problem+json":
               schema:
                 "$ref": "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "`VALIDATION_FAILED`: `source_writes_stopped` must be true."
           content:
@@ -26151,6 +26381,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `version` is missing; `errors` names it.
@@ -26259,6 +26491,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `UNKNOWN_FIELD`: the body names a field; this request takes none.
@@ -26431,6 +26665,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: a field is invalid, or the template does not fit the kind; `errors` names each field (`template.instances.instance_ids[0]`, `template.schedule.stop_at`, …), including instance ids that are not your organization's (`NOT_FOUND`).
@@ -26517,6 +26753,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `sentence` is missing, longer than 500 characters or not printable text.
@@ -26720,6 +26958,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: neither `status` nor `approval_mode` is set, or one is not an allowed value; `errors` names it.
@@ -28686,6 +28926,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `INVALID_REGISTRY_NAMESPACE`: `name` is not a valid namespace, or is reserved.
@@ -28874,6 +29116,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `INVALID_REPOSITORY_NAME`: `name` is not a valid repository name.
@@ -29051,6 +29295,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: a field is invalid; `errors` names it.
@@ -29577,6 +29823,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: a field is missing or invalid; `errors` names it.
@@ -29845,6 +30093,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `errors` names the field:
@@ -30275,6 +30525,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `errors` names the field:
@@ -30464,6 +30716,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `errors` names the field, such as:
@@ -30659,6 +30913,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `errors` names the field, such as:
@@ -30847,6 +31103,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `scheduled_at` `REQUIRED` or `INVALID_SCHEDULE` (in the future, at most 30 days ahead).
@@ -31231,6 +31489,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `packs` must be a whole number from 1 to 1000.
@@ -31543,6 +31803,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: |-
             `VALIDATION_FAILED`: `address` `INVALID_ADDRESS`.
@@ -32755,6 +33017,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         422:
           description: "`VALIDATION_FAILED`: `NOT_COPYABLE` (not a planned server), `INVALID_PLAN`, `INVALID_NAME`, `INVALID_SOURCE` (copy role or snapshots), `WINDOWS_NEEDS_AGENT`, `INVALID_DISKS` or `TARGET_NOT_FOUND` (subnet, security group or SSH key). `SERVER_COPY_LIMIT_REACHED` is a 403: five copies are in progress."
           content:
@@ -33020,6 +33284,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429:
           $ref: "#/components/responses/RateLimited"
         503:
@@ -33095,6 +33361,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429:
           $ref: "#/components/responses/RateLimited"
         503:
@@ -33170,6 +33438,8 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
         429:
           $ref: "#/components/responses/RateLimited"
         503:
@@ -33284,6 +33554,13 @@ components:
         WWW-Authenticate:
           schema:
             type: string
+      content:
+        "application/problem+json":
+          schema:
+            $ref: "#/components/schemas/Problem"
+    PayloadTooLarge:
+      description: |-
+        `REQUEST_TOO_LARGE`: the request body is larger than this endpoint accepts; the problem's `detail` names the limit. Send a smaller request.
       content:
         "application/problem+json":
           schema:
@@ -44656,6 +44933,10 @@ components:
           type: integer
           description: "A transfer in, which adds one year."
           examples: [1500]
+        privacy_minor:
+          type: integer
+          description: "Privacy (ID protection, which hides the registrant's details from public lookups) per year, in minor units, added for each year of a registration, transfer or renewal placed with privacy, and charged for one year when privacy is turned on later. 0 when privacy adds nothing: it is free, always on (`privacy_always_on`), or already included in the prices above."
+          examples: [900000]
         featured:
           type: boolean
           description: "Whether search tries this TLD for a bare name."
@@ -44725,6 +45006,9 @@ components:
               type: integer
             transfer_minor:
               type: integer
+            privacy_minor:
+              type: integer
+              description: "Privacy (ID protection) per year, added to an order placed with privacy; 0 when it adds nothing."
             featured:
               type: boolean
             privacy_always_on:
@@ -44782,6 +45066,9 @@ components:
               type: integer
             transfer_minor:
               type: integer
+            privacy_minor:
+              type: integer
+              description: "Privacy (ID protection) per year, added to an order placed with privacy; 0 when it adds nothing."
             featured:
               type: boolean
             privacy_always_on:
@@ -44916,6 +45203,8 @@ components:
         - years
         - amount_minor
         - currency
+        - privacy
+        - privacy_minor
         - status
         - failure_code
         - refunded
@@ -44934,15 +45223,23 @@ components:
           examples: ["example.com"]
         kind:
           type: string
+          description: "`privacy` turns privacy on for a domain you hold: one year of the TLD's `privacy_minor`."
           enum:
             - register
             - renew
             - transfer
+            - privacy
         years:
           type: integer
         amount_minor:
           type: integer
-          description: "The price before VAT, in minor units. It is taken from credit, VAT included where applicable, before the registry is asked, and is not put on an invoice."
+          description: "The price before VAT, in minor units, privacy included (`privacy_minor`). It is taken from credit, VAT included where applicable, before the registry is asked, and is not put on an invoice."
+        privacy:
+          type: boolean
+          description: "Whether the order buys privacy (ID protection) with the domain. Always true for a `privacy` order."
+        privacy_minor:
+          type: integer
+          description: "The part of `amount_minor` that pays for privacy: years × the TLD's `privacy_minor`, or 0 when privacy is free, included or not ordered."
         currency:
           type: string
           enum:
@@ -45022,6 +45319,19 @@ components:
           $ref: "#/components/schemas/Domain"
         order:
           $ref: "#/components/schemas/DomainOrder"
+    DomainPrivacyChange:
+      type: object
+      required:
+        - domain
+        - order
+      properties:
+        domain:
+          $ref: "#/components/schemas/Domain"
+        order:
+          description: "The privacy order placed (follow it at `GET /domain-orders/{order_id}`), or null when privacy was turned on at no charge."
+          oneOf:
+            - $ref: "#/components/schemas/DomainOrder"
+            - type: "null"
     DomainContact:
       type: object
       description: "The registrant, also used as the admin and technical contact. Personal data. When read, every field is sent (an optional one left empty is an empty string). For `.ng` and its second levels (`com.ng`, `org.ng`, `net.ng`, `name.ng`, `mobi.ng`, `i.ng`): `state` and `postal_code` are required, and a `name.ng` registrant must be `type: person` (otherwise `422 VALIDATION_FAILED` on `contact.state`, `contact.postal_code` or `contact.type`). Privacy is always on for these domains."
@@ -45097,7 +45407,7 @@ components:
           description: "Defaults to false."
         privacy:
           type: boolean
-          description: "Defaults to true."
+          description: "Privacy (ID protection). Defaults to true. Where the TLD's `privacy_minor` is above 0, it adds `privacy_minor` for each year to the order; send false to leave it out. Always on, and free, where `privacy_always_on`."
         accept_terms:
           type: boolean
           description: "Must be true: the registrant accepted the [Domain Registration Agreement](https://pantechdynamics.com/legal/domain-registration)."
@@ -45126,7 +45436,7 @@ components:
           type: boolean
         privacy:
           type: boolean
-          description: "Defaults to true."
+          description: "Privacy (ID protection). Defaults to true. Where the TLD's `privacy_minor` is above 0, it adds `privacy_minor` for each year to the order; send false to leave it out. Always on, and free, where `privacy_always_on`."
         accept_terms:
           type: boolean
           description: "Must be true: the registrant accepted the [Domain Registration Agreement](https://pantechdynamics.com/legal/domain-registration)."
