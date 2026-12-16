@@ -301,3 +301,37 @@ func TestTLDOfferPrivacyAlwaysOn(t *testing.T) {
 		t.Fatalf("tlds %+v err %v", tlds, err)
 	}
 }
+
+func TestTLDOfferPrivacyPrice(t *testing.T) {
+	o := TLDOffer{RegisterMinor: 1499900, RenewMinor: 2400000, PrivacyMinor: 900000}
+	if got := o.RegisterPrice(2) + o.PrivacyPrice(2); got != 1499900+2400000+2*900000 {
+		t.Fatalf("register with privacy %d", got)
+	}
+	o.PrivacyAlwaysOn = true
+	if o.PrivacyPrice(3) != 0 {
+		t.Fatal("privacy charged where it is always on")
+	}
+}
+
+func TestDomainsEnablePrivacy(t *testing.T) {
+	order := `{"id":"dor_2","domain_id":"dom_1","domain_name":"example.com","kind":"privacy","years":1,"amount_minor":900000,
+"currency":"NGN","privacy":true,"privacy_minor":900000,"status":"pending","failure_code":null,"refunded":false,
+"created_at":"2026-12-16T10:04:41Z","completed_at":null}`
+	rec := newRecorder(t, status(202, `{"domain":`+domainJSON+`,"order":`+order+`}`), status(202, `{"domain":`+domainJSON+`,"order":null}`))
+	c := newTestClientAt(t, rec.srv.URL)
+	got, err := c.Domains.EnablePrivacy(context.Background(), "dom_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rec.request(0)
+	if r.Method != "POST" || r.URL.Path != "/public/v1/domains/dom_1/privacy" || r.Header.Get("Idempotency-Key") == "" {
+		t.Fatalf("sent %s %s", r.Method, r.URL.Path)
+	}
+	if got.Order == nil || got.Order.Kind != DomainOrderPrivacy || !got.Order.Privacy || got.Order.PrivacyMinor != 900000 {
+		t.Fatalf("order %+v", got.Order)
+	}
+	free, err := c.Domains.EnablePrivacy(context.Background(), "dom_1")
+	if err != nil || free.Order != nil {
+		t.Fatalf("free %+v, %v", free, err)
+	}
+}

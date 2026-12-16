@@ -5,10 +5,17 @@ adds a line under **Unreleased**. Releasing renames that heading to the version 
 (`## v0.2.0 — 2026-11-02`); a push to main whose newest heading is an untagged version tags it and
 publishes a GitHub release with that section as its notes.
 
-## Unreleased
+## v0.15.0 — 2026-12-16
 
 ### Added
 
+- Domain privacy priced on its own: `TLDOffer.PrivacyMinor` (privacy per year, 0 when it adds nothing) and
+  `TLDOffer.PrivacyPrice(years)`; `DomainOrder.Privacy` and `DomainOrder.PrivacyMinor` (the part of the amount
+  that pays for privacy); the order kind `DomainOrderPrivacy`.
+- `Domains.EnablePrivacy` (`POST /domains/{domain_id}/privacy`): turns privacy on, placing a paid privacy order
+  for one year where it costs money (`DomainPrivacyChange.Order`, nil where it is free). Problem codes
+  `CodeDomainPrivacyPaymentRequired` (turning privacy on through `Update` where it is charged) and
+  `CodeDomainPrivacyNotSold`.
 - Dynamic IP kill switch and schedule pause: `FallbackPolicy` (`"static"` or
   `"block"`) and `Paused` on `DynamicIP` and `PutDynamicIPRequest`.
 

@@ -509,6 +509,13 @@ to confirm the payment; `WaitForPayment` follows the order until it completes (o
 `insufficient_credit`, with nothing charged, when the payment window ends), and
 `RetryOrderPayment` tries the payment again at once and waits another hour. It never charges twice. Prices are before VAT; `TLDOffer.PrivacyAlwaysOn`
 marks TLDs (.ng) whose registry always hides the contact.
+
+Privacy (ID protection) is on by default (`Privacy` left nil). Where a TLD's `PrivacyMinor` is
+above 0 it is priced on its own: it adds `TLDOffer.PrivacyPrice(years)` to the order and to each
+renewal while it is on (`DomainOrder.PrivacyMinor` is that part); send `Privacy: pantech.Ptr(false)`
+to leave it out. Turn it off later with `Update` (free, not charged at the next renewal) and back on
+with `EnablePrivacy`, which places a privacy order for one year, paid from credit before privacy is
+turned on. `PrivacyMinor` 0 means privacy adds nothing: free, always on, or included in the price.
 Set `AcceptTerms` only once the registrant has read and accepted the
 [Domain Registration Agreement](https://pantechdynamics.com/legal/domain-registration).
 

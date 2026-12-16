@@ -3860,7 +3860,8 @@ type ImportDNSZoneRequest struct {
 
 // TLDOffer is the API's TLD offer object: what a TLD sells for, per year,
 // before VAT. Registering for n years costs RegisterMinor + RenewMinor × (n-1); a
-// transfer costs TransferMinor + RenewMinor × (n-1).
+// transfer costs TransferMinor + RenewMinor × (n-1). With privacy, add
+// PrivacyMinor × n.
 type TLDOffer struct {
 	// Without the dot, such as `com`.
 	TLD string `json:"tld"`
@@ -3869,7 +3870,12 @@ type TLDOffer struct {
 	RegisterMinor int64  `json:"register_minor"`
 	RenewMinor    int64  `json:"renew_minor"`
 	TransferMinor int64  `json:"transfer_minor"`
-	Featured      bool   `json:"featured"`
+	// Privacy (ID protection) per year: added for each year of an order
+	// placed with privacy, and charged for one year when privacy is turned
+	// on later (Domains.EnablePrivacy). 0 when it adds nothing: free,
+	// always on, or already included in the prices above.
+	PrivacyMinor int64 `json:"privacy_minor"`
+	Featured     bool  `json:"featured"`
 	// The TLD's registry hides every registrant's contact details itself
 	// (.ng and its second levels): privacy is always on and cannot be
 	// turned off (422 on `privacy`, code PRIVACY_ALWAYS_ON).
@@ -3889,6 +3895,15 @@ func (o TLDOffer) TransferPrice(years int) int64 {
 // RenewPrice is what renewing for years costs, in minor units.
 func (o TLDOffer) RenewPrice(years int) int64 {
 	return o.RenewMinor * int64(max(years, 1))
+}
+
+// PrivacyPrice is what privacy adds to an order for years, in minor units:
+// 0 where privacy is always on, free or included.
+func (o TLDOffer) PrivacyPrice(years int) int64 {
+	if o.PrivacyAlwaysOn {
+		return 0
+	}
+	return o.PrivacyMinor * int64(max(years, 1))
 }
 
 // DomainSearchResult is the API's domain search result object.
@@ -3959,11 +3974,19 @@ type DomainOrder struct {
 	ID         string `json:"id"`
 	DomainID   string `json:"domain_id"`
 	DomainName string `json:"domain_name"`
-	// One of: register, renew, transfer.
-	Kind        string `json:"kind"`
-	Years       int    `json:"years"`
+	// One of: register, renew, transfer, privacy. A privacy order turns
+	// privacy on for a domain you hold, for one year.
+	Kind  string `json:"kind"`
+	Years int    `json:"years"`
+	// The price before VAT, privacy included.
 	AmountMinor int64  `json:"amount_minor"`
 	Currency    string `json:"currency"`
+	// Whether the order buys privacy (ID protection); always true for a
+	// privacy order.
+	Privacy bool `json:"privacy"`
+	// The part of AmountMinor that pays for privacy: 0 when privacy is
+	// free, included or not ordered.
+	PrivacyMinor int64 `json:"privacy_minor"`
 	// One of: pending, awaiting_payment, paid, submitted, succeeded, failed.
 	// A pending order whose credit falls short becomes awaiting_payment (a
 	// saved-card charge in US dollars, a deposit in naira), then paid, or
@@ -3989,6 +4012,14 @@ type DomainOrder struct {
 type DomainOrderAccepted struct {
 	Domain Domain      `json:"domain"`
 	Order  DomainOrder `json:"order"`
+}
+
+// DomainPrivacyChange is what Domains.EnablePrivacy answers with `202`: the
+// domain, and the privacy order paying for one year of privacy (follow it
+// with Domains.WaitForOrder), or nil where privacy was turned on at no charge.
+type DomainPrivacyChange struct {
+	Domain Domain       `json:"domain"`
+	Order  *DomainOrder `json:"order"`
 }
 
 // DomainContact is the API's contact object: the domain's registrant. It is

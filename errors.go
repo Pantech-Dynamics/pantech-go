@@ -209,6 +209,11 @@ const (
 	CodeDomainOrderNotAwaitingPayment = "DOMAIN_ORDER_NOT_AWAITING_PAYMENT"
 	// 20 domain orders in the last 24 hours (403).
 	CodeDomainOrderLimitReached = "DOMAIN_ORDER_LIMIT_REACHED"
+	// CodeDomainPrivacyPaymentRequired: turning privacy on for this domain
+	// is charged; use Domains.EnablePrivacy, which places the paid order.
+	CodeDomainPrivacyPaymentRequired = "DOMAIN_PRIVACY_PAYMENT_REQUIRED"
+	// CodeDomainPrivacyNotSold: privacy cannot be added to this domain now.
+	CodeDomainPrivacyNotSold = "DOMAIN_PRIVACY_NOT_SOLD"
 	// The domain is not active (409).
 	CodeDomainNotConfigurable = "DOMAIN_NOT_CONFIGURABLE"
 	// Turn the transfer lock off first (409).

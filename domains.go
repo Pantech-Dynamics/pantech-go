@@ -41,6 +41,7 @@ const (
 	DomainOrderRegister = "register"
 	DomainOrderRenew    = "renew"
 	DomainOrderTransfer = "transfer"
+	DomainOrderPrivacy  = "privacy"
 )
 
 // Domain search result statuses. Unknown means availability could not be
@@ -200,6 +201,21 @@ func (s *DomainsService) UpdateContact(ctx context.Context, domainID string, req
 func (s *DomainsService) Renew(ctx context.Context, domainID string, req RenewDomainRequest, opts ...RequestOption) (*DomainOrderAccepted, error) {
 	var out DomainOrderAccepted
 	if err := s.c.Do(ctx, "POST", domainPath(domainID)+"/renew", nil, &req, &out, opts...); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// EnablePrivacy turns privacy (ID protection) on for a domain you hold:
+// POST /domains/{domain_id}/privacy. Where the TLD's PrivacyMinor is above
+// 0 it places a privacy order for one year, taken from credit (VAT included
+// where applicable) before privacy is turned on; follow it with
+// WaitForOrder. Where privacy is free, Order is nil. Turn privacy off with
+// Update (free; not charged at the next renewal).
+// Scope: write.
+func (s *DomainsService) EnablePrivacy(ctx context.Context, domainID string, opts ...RequestOption) (*DomainPrivacyChange, error) {
+	var out DomainPrivacyChange
+	if err := s.c.Do(ctx, "POST", domainPath(domainID)+"/privacy", nil, nil, &out, opts...); err != nil {
 		return nil, err
 	}
 	return &out, nil

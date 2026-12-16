@@ -288,6 +288,7 @@ var operationMethods = map[string]any{
 	"getDomainContact":                  (*DomainsService).GetContact,
 	"updateDomainContact":               (*DomainsService).UpdateContact,
 	"renewDomain":                       (*DomainsService).Renew,
+	"enableDomainPrivacy":               (*DomainsService).EnablePrivacy,
 	"requestDomainAuthCode":             (*DomainsService).RequestAuthCode,
 	"getDomainAuthCode":                 (*DomainsService).GetAuthCode,
 	"listDomainOrders":                  (*DomainsService).ListOrders,
