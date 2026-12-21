@@ -5,6 +5,10 @@ adds a line under **Unreleased**. Releasing renames that heading to the version 
 (`## v0.2.0 — 2026-11-02`); a push to main whose newest heading is an untagged version tags it and
 publishes a GitHub release with that section as its notes.
 
+## Unreleased
+
+- `CreateDatabaseRequest.StorageTier`, `CreateDatabaseRequest.ProvisionedIOPS`, `Database.StorageTier` and `Database.ProvisionedIOPS` are removed: the provisioned-IOPS storage tier is no longer offered.
+
 ## v0.16.0 — 2026-12-21
 
 ### Added

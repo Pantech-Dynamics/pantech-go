@@ -685,10 +685,6 @@ type CreateDatabaseRequest struct {
 	StorageAutoscalingEnabled *bool `json:"storage_autoscaling_enabled,omitempty"`
 	// The most storage autoscaling grows to, in GB. Must be larger than the current storage. Left out, it is the most the plan allows.
 	MaxStorageGB *int `json:"max_storage_gb,omitempty"`
-	// Storage performance. `gp_ssd`, the default, or `provisioned_iops` for a set number of operations a second (`provisioned_iops`), where the zone offers it: see `storage[].provisioned_iops` in `GET /public/v1/database-engines`. Elsewhere it is refused with `501 DATABASE_FEATURE_NOT_AVAILABLE`. Chosen at create; a read replica has its primary's. One of: gp_ssd, provisioned_iops.
-	StorageTier *string `json:"storage_tier,omitempty"`
-	// Read and write operations a second the data disk allows, with `storage_tier` `provisioned_iops`: one of the zone's amounts. Those above 3,000 are billed per hour (`database_provisioned_iops_hours`), running or stopped.
-	ProvisionedIOPS *int `json:"provisioned_iops,omitempty"`
 	// Port the database listens on, instead of the engine's own (5432 or 3306). From 1024 to 65535, except 4444, 6032, 6033, 6070, 6432, 33060 and 33062, which the server uses. Chosen at create; a read replica has its primary's.
 	CustomPort *int `json:"custom_port,omitempty"`
 	// Make the database reachable from the internet at `public_endpoint`, from the addresses its access rules allow. Databases in a VPC subnet only. Its public address is billed hourly, as any other VPC public IP is, while it is held.
@@ -791,10 +787,6 @@ type Database struct {
 	StorageAutoscalingEnabled bool `json:"storage_autoscaling_enabled"`
 	// Upper limit in GB for automatic storage growth, or null.
 	MaxStorageGB *int `json:"max_storage_gb"`
-	// Storage performance tier (gp_ssd or provisioned_iops).
-	StorageTier string `json:"storage_tier"`
-	// Provisioned IOPS for provisioned_iops storage tier, or null.
-	ProvisionedIOPS *int `json:"provisioned_iops"`
 	// Custom engine TCP port if overridden, or null.
 	CustomPort *int `json:"custom_port"`
 	// Whether the database is to be reachable from the internet.

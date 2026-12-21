@@ -1041,7 +1041,6 @@ paths:
             `timezone` `INVALID_DATABASE_TIMEZONE`: use `UTC` or a region's time zone, such as `Africa/Lagos`.
             `initial_database_name` `INVALID_DATABASE_OBJECT_NAME`: use 1 to 63 lowercase letters, digits or underscores, starting with a letter, and not a reserved name.
             `auto_pause_minutes` `INVALID_DATABASE_AUTO_PAUSE`: use 0, or from 15 to 10080.
-            `provisioned_iops` `INVALID_DATABASE_IOPS`: send it with `storage_tier` `provisioned_iops`, as one of the zone's amounts from `GET /public/v1/database-engines`.
             `DATABASE_SETTINGS_FOLLOW_SOURCE`: a read replica has its primary's port, charset, collation, timezone and audit logging, and a restore has its data's charset, collation and databases. Leave them out.
             `storage_gb` `INVALID_DATABASE_STORAGE`: use at least the plan's `disk_gb`, at most 2000, and above the plan's size a multiple of 10. Leave it out for the plan's size.
             `UNKNOWN_FIELD`: the body has a field this endpoint does not take (named in `field`). Remove it or fix its spelling.
@@ -1066,7 +1065,7 @@ paths:
                 $ref: "#/components/schemas/Problem"
         501:
           description: |-
-            `DATABASE_FEATURE_NOT_AVAILABLE`: a setting that is not available yet was set to something other than its default (connection pooling, which is turned on once the database runs, or provisioned IOPS in a zone that does not offer them). Leave it out.
+            `DATABASE_FEATURE_NOT_AVAILABLE`: a setting that is not available yet was set to something other than its default (connection pooling, which is turned on once the database runs). Leave it out.
           content:
             "application/problem+json":
               schema:
@@ -1188,7 +1187,7 @@ paths:
                 $ref: "#/components/schemas/Problem"
         501:
           description: |-
-            `DATABASE_FEATURE_NOT_AVAILABLE`: the request changes a setting that cannot be changed on a running database or is not available yet (storage tier or IOPS, private endpoint setting, cross-region backup copies). Sending the current value is accepted. A field left out keeps its current value.
+            `DATABASE_FEATURE_NOT_AVAILABLE`: the request changes a setting that cannot be changed on a running database or is not available yet (private endpoint setting). Sending the current value is accepted. A field left out keeps its current value.
           content:
             "application/problem+json":
               schema:
@@ -7716,7 +7715,7 @@ paths:
       description: |-
         Creates a bucket. It is usable once `state` is `active`, usually within seconds; follow `operation_id` or get the bucket. Objects are reached with any S3 tool at `endpoint` using path-style addressing (`<endpoint>/<bucket>/<key>`) and an access key.
 
-        Stored data is billed per GiB-month, measured hourly; an empty bucket costs nothing. Data sent out and requests are billed too; data in, deletes and abandoned multipart uploads are free.
+        Stored data is billed per GiB-month, measured hourly; an empty bucket costs nothing. Data sent out and requests are billed too; data in, deletes and abandoned multipart uploads are free. From January 2027, a month in which you store any data costs at least ₦1,000 (US$1) for object storage, before VAT ([monthly minimum](/storage/object-storage#monthly-minimum)).
 
         **Idempotency:** a retry with the same `Idempotency-Key` returns the first bucket.
 
@@ -39273,14 +39272,6 @@ components:
           type: integer
           minimum: 1
           description: "The most storage autoscaling grows to, in GB. Must be larger than the current storage. Left out, it is the most the plan allows."
-        storage_tier:
-          type: string
-          enum: [gp_ssd, provisioned_iops]
-          description: "Storage performance. `gp_ssd`, the default, or `provisioned_iops` for a set number of operations a second (`provisioned_iops`), where the zone offers it: see `storage[].provisioned_iops` in `GET /public/v1/database-engines`. Elsewhere it is refused with `501 DATABASE_FEATURE_NOT_AVAILABLE`. Chosen at create; a read replica has its primary's."
-        provisioned_iops:
-          type: integer
-          minimum: 3001
-          description: "Read and write operations a second the data disk allows, with `storage_tier` `provisioned_iops`: one of the zone's amounts. Those above 3,000 are billed per hour (`database_provisioned_iops_hours`), running or stopped."
         custom_port:
           type: integer
           minimum: 1024
@@ -39308,9 +39299,6 @@ components:
         iam_auth_enabled:
           type: boolean
           description: "Allow 15-minute logins from `POST /databases/{database_id}/iam-token`. Turning it off stops new ones; those already given out end at their own expiry."
-        backup_replication_region:
-          type: string
-          description: "Optional secondary region for cross-region backup replication."
         auto_pause_minutes:
           type: integer
           minimum: 0
@@ -39389,8 +39377,6 @@ components:
         - pooled_hostname
         - storage_autoscaling_enabled
         - max_storage_gb
-        - storage_tier
-        - provisioned_iops
         - custom_port
         - publicly_accessible
         - public_endpoint
@@ -39404,7 +39390,6 @@ components:
         - performance_insights_retention_days
         - audit_logging_enabled
         - iam_auth_enabled
-        - backup_replication_region
         - auto_pause_minutes
         - paused_at
       properties:
@@ -39532,12 +39517,6 @@ components:
         max_storage_gb:
           type: [integer, "null"]
           description: "Upper limit in GB for automatic storage growth, or null."
-        storage_tier:
-          type: string
-          description: "Storage performance tier (gp_ssd or provisioned_iops)."
-        provisioned_iops:
-          type: [integer, "null"]
-          description: "Provisioned IOPS for provisioned_iops storage tier, or null."
         custom_port:
           type: [integer, "null"]
           description: "Custom engine TCP port if overridden, or null."
@@ -39579,9 +39558,6 @@ components:
         iam_auth_enabled:
           type: boolean
           description: "Whether 15-minute logins (`POST /databases/{database_id}/iam-token`) are allowed."
-        backup_replication_region:
-          type: [string, "null"]
-          description: "Secondary region for cross-region backup replication, or null."
         auto_pause_minutes:
           type: integer
           description: "Pause the database after this many minutes with no connections; 0 never does."
@@ -39894,7 +39870,6 @@ components:
               - step_gb
               - price_per_gb_month_minor
               - currency
-              - provisioned_iops
             properties:
               zone_id:
                 type: string
@@ -39916,11 +39891,6 @@ components:
                 type: integer
                 description: "Above the base size (the minimum), `storage_gb` must be a multiple of this."
                 examples: [10]
-              provisioned_iops:
-                type: array
-                description: "The amounts a new database here may have as `provisioned_iops`, with `storage_tier` `provisioned_iops`; `[]` when the zone does not offer it."
-                items:
-                  type: integer
               price_per_gb_month_minor:
                 type:
                   - integer
