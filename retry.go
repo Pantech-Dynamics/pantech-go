@@ -42,6 +42,7 @@ var noReplay = []struct {
 	{http.MethodPost, regexp.MustCompile(`^/buckets/[^/]+/objects/multipart/start$`)},
 	{http.MethodPost, regexp.MustCompile(`^/buckets/[^/]+/objects/multipart/complete$`)},
 	{http.MethodPost, regexp.MustCompile(`^/cloud-connections/[^/]+/agent-enrollments$`)},
+	{http.MethodPost, regexp.MustCompile(`^/databases/[^/]+/iam-token$`)},
 }
 
 // replaysOnRetry reports whether a retried request is answered from the
