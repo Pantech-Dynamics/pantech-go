@@ -629,27 +629,211 @@ type CreateDatabaseRequest struct {
 	PlanSlug string `json:"plan_slug"`
 	// Where to create it: a zone from the version's `zones`, e.g. `af-abj-1` (standard) or `af-abj-2` (VPC).
 	ZoneID string `json:"zone_id"`
-	// Required in a VPC zone (`af-abj-2`): one of your subnets there, which the database joins.
+	// Required in a VPC zone (`af-abj-2`): one of your subnets there, which the database joins. Leave out in a standard zone.
 	SubnetID *string `json:"subnet_id,omitempty"`
-	// The initial allow-list: IPv4 CIDRs with a prefix of `/8` or longer, never `0.0.0.0/0`, at most 50, no range twice.
+	// The initial allow-list: IPv4 CIDRs with a prefix of `/8` or longer, never `0.0.0.0/0`, at most 50, no range twice. Leave out for the zone's default (the subnet's VPC CIDR in a VPC zone, nobody in a standard zone); send `[]` for nobody.
 	AccessRules *[]string `json:"access_rules,omitempty"`
-	// The admin login's name: 3 to 32 characters, lowercase letters, digits and underscores, starting with a letter.
+	// The admin login's name: 3 to 32 characters, lowercase letters, digits and underscores, starting with a letter. Reserved, and refused with `INVALID_DATABASE_ADMIN_USERNAME`: `root`, `postgres`, `public`, `none`, `all`, `user`, `sys`, `system`, `replication`, `current_user`, `current_role`, `session_user`, and any name starting with `pg_`, `mysql`, `mariadb` or `pantech`. Not secret. Defaults to `dbadmin`.
 	AdminUsername *string `json:"admin_username,omitempty"`
-	// Optional admin password: 16 to 128 printable ASCII characters, with no spaces, single quotes (`'`), double quotes (`"`) or backslashes (`\`).
+	// Optional admin password: 16 to 128 printable ASCII characters, with no spaces, single quotes (`'`), double quotes (`"`) or backslashes (`\`). Write-only: never stored in plain text, never returned, never logged. Leave it out to have a 32-character password generated and returned once in the response.
 	Password *string `json:"password,omitempty"`
-	// Data disk size in GB.
+	// Data disk size in GB. Leave out for the plan's `disk_gb`. Otherwise at least the plan's `disk_gb` (or the zone's `min_gb` when larger), at most the zone's `max_gb` (2000 today), and above that base a multiple of the zone's `step_gb` (10 today); the base itself is always allowed. Read the zone's limits and price from `storage` in `GET /public/v1/database-engines` rather than hard-coding them. The upfront payment and the hourly storage price use this size. It can be grown later, never shrunk.
 	StorageGB *int `json:"storage_gb,omitempty"`
+	// Start the new database from this snapshot of one of your databases, instead of empty. The snapshot must be finished, and `engine`, `version` and `zone_id` must match the database it was taken from. The data, and every user other than the admin login, are copied as they were at the snapshot; the new database has its own hostname and password, and the original is not touched. `admin_username` and `storage_gb` must be omitted or match the source. The upfront payment is the same as for a new database.
+	SourceSnapshotID *string `json:"source_snapshot_id,omitempty"`
+	// Preferred weekly maintenance day (0=Sunday .. 6=Saturday).
+	MaintenanceWindowDay *int `json:"maintenance_window_day,omitempty"`
+	// Preferred weekly maintenance hour in UTC (0-23).
+	MaintenanceWindowHourUTC *int `json:"maintenance_window_hour_utc,omitempty"`
+	// Apply engine updates (same major version) on their own during the weekly maintenance window, which restarts the engine for a moment. Default true. When false, updates wait until you apply them.
+	AutoMinorVersionUpgrade *bool `json:"auto_minor_version_upgrade,omitempty"`
+	// Hour (UTC, 0-23) at which the daily automated backup starts. Default 0.
+	BackupWindowHourUTC *int `json:"backup_window_hour_utc,omitempty"`
+	// Days of daily automated backups to keep (1-35); 0 turns automated backups off. Default 0 (off). Backups are billed only beyond the database's own storage size, at the backup storage rate.
+	BackupRetentionDays *int `json:"backup_retention_days,omitempty"`
+	// Archive the transaction log continuously so the database can be copied as it was at any second in its restore window. Needs backup_retention_days of 1 or more. Default false. The archive is billed with the backups, at the backup storage rate, beyond the database's own storage size.
+	PITREnabled *bool `json:"pitr_enabled,omitempty"`
+	// Build this database as a copy of one of your databases (db_...) as it was at restore_target_time. Send with restore_target_time, and the source's engine, version and zone; the copy takes the source's admin username and storage size, and gets its own new password.
+	RestoreFromDatabaseID *string `json:"restore_from_database_id,omitempty"`
+	// The second (RFC 3339) to copy restore_from_database_id at: between its earliest_restorable_time and latest_restorable_time.
+	RestoreTargetTime *time.Time `json:"restore_target_time,omitempty"`
+	// Encrypt the data disk at rest. Chosen at create and never changed afterwards. Offered where `encryption_available` is true in `GET /public/v1/database-engines`. Default false. Read replicas and standbys always follow their primary, and a database restored from a snapshot follows the snapshot's. A point-in-time copy of an encrypted database is always encrypted, and a copy of an unencrypted one may be: that is how to move an existing database to encryption.
+	Encrypted *bool `json:"encrypted,omitempty"`
+	// Encrypt with your own key (`ek_…`, from `GET /public/v1/database-encryption-keys`) instead of one Pantech manages. Needs `encrypted: true` and an `active` key. Fixed at create. Read replicas and databases restored from a snapshot always use their source's key; a point-in-time copy uses it unless you name another.
+	KMSKeyID *string `json:"kms_key_id,omitempty"`
+	// A database to create on the server: 1 to 63 lowercase letters, digits or underscores, starting with a letter. PostgreSQL always has `defaultdb` too. Not accepted for a restore or a read replica, which have their data's databases.
+	InitialDatabaseName *string `json:"initial_database_name,omitempty"`
+	// Character set of new databases. MySQL and MariaDB: one of the engine's own, such as `utf8mb4` (the default) or `latin1`; not `ucs2`, `utf16`, `utf16le` or `utf32`, which clients cannot connect with. PostgreSQL: always `UTF8`. Chosen at create; not accepted for a restore or a read replica.
+	Charset *string `json:"charset,omitempty"`
+	// Sort order of new databases. MySQL and MariaDB: one of the engine's own, such as `utf8mb4_unicode_ci`, belonging to `charset` when both are sent. PostgreSQL: `C.UTF-8` (the default), `C`, or a language such as `en-US`, `fr` or `und`. Chosen at create; not accepted for a restore or a read replica.
+	Collation *string `json:"collation,omitempty"`
+	// Time zone sessions start in: `UTC` (the default) or a region's, such as `Africa/Lagos`. A session can still set its own. Chosen at create; a read replica has its primary's.
+	Timezone *string `json:"timezone,omitempty"`
+	// Primary database id when creating a read replica.
+	PrimaryDatabaseID *string `json:"primary_database_id,omitempty"`
+	// For a read replica: how long after its primary it applies each change, in seconds, up to 24 hours. Cannot be changed later.
+	ReplicationDelaySeconds *int `json:"replication_delay_seconds,omitempty"`
+	// Keep a standby copy on another server host in the same zone to fail over to (`POST /public/v1/databases/{database_id}/failover`). The standby is a second server billed at the same rate as the database, and its share of the upfront payment is paid with it. Not offered in zones with private networks (`DATABASE_STANDBY_NOT_OFFERED`), nor on a read replica.
+	HAEnabled *bool `json:"ha_enabled,omitempty"`
+	// Create the database with connection pooling on, as `PUT /public/v1/databases/{database_id}/pooling` turns it on later. Billed while it runs. Not on a read replica (`DATABASE_POOLING_NOT_ON_REPLICA`).
+	PoolingEnabled *bool `json:"pooling_enabled,omitempty"`
+	// Connection pooling mode. One of: transaction, session.
+	PoolMode *string `json:"pool_mode,omitempty"`
+	// Default server connection pool size.
+	PoolSize *int `json:"pool_size,omitempty"`
+	// Grow storage on its own when less than 10% of it is free: by 10 GB or 10%, whichever is more, up to `max_storage_gb`. Billed at the storage rate at the new size.
+	StorageAutoscalingEnabled *bool `json:"storage_autoscaling_enabled,omitempty"`
+	// The most storage autoscaling grows to, in GB. Must be larger than the current storage. Left out, it is the most the plan allows.
+	MaxStorageGB *int `json:"max_storage_gb,omitempty"`
+	// Storage performance. `gp_ssd`, the default, or `provisioned_iops` for a set number of operations a second (`provisioned_iops`), where the zone offers it: see `storage[].provisioned_iops` in `GET /public/v1/database-engines`. Elsewhere it is refused with `501 DATABASE_FEATURE_NOT_AVAILABLE`. Chosen at create; a read replica has its primary's. One of: gp_ssd, provisioned_iops.
+	StorageTier *string `json:"storage_tier,omitempty"`
+	// Read and write operations a second the data disk allows, with `storage_tier` `provisioned_iops`: one of the zone's amounts. Those above 3,000 are billed per hour (`database_provisioned_iops_hours`), running or stopped.
+	ProvisionedIOPS *int `json:"provisioned_iops,omitempty"`
+	// Port the database listens on, instead of the engine's own (5432 or 3306). From 1024 to 65535, except 4444, 6032, 6033, 6070, 6432, 33060 and 33062, which the server uses. Chosen at create; a read replica has its primary's.
+	CustomPort *int `json:"custom_port,omitempty"`
+	// Make the database reachable from the internet at `public_endpoint`, from the addresses its access rules allow. Databases in a VPC subnet only. Its public address is billed hourly, as any other VPC public IP is, while it is held.
+	PubliclyAccessible *bool `json:"publicly_accessible,omitempty"`
+	// Read-only: leave it out. Add a private endpoint once the database is running, with `POST /public/v1/databases/{database_id}/private-endpoints`.
+	PrivateLinkEnabled *bool `json:"private_link_enabled,omitempty"`
+	// Optional parameter group id (dbpg_...) to attach. It must be for the database's engine and version, or the answer is `DATABASE_PARAMETER_GROUP_INVALID` and no order is made.
+	ParameterGroupID *string `json:"parameter_group_id,omitempty"`
+	// Record query insights.
+	PerformanceInsightsEnabled *bool `json:"performance_insights_enabled,omitempty"`
+	// How many days query insights are kept.
+	PerformanceInsightsRetentionDays *int `json:"performance_insights_retention_days,omitempty"`
+	// Record activity in an audit log, read with `GET /public/v1/databases/{database_id}/logs?type=audit`. PostgreSQL records connections, schema changes and role changes; MariaDB connections, schema, user and permission changes; MySQL every statement, which slows a busy database. On PostgreSQL, turning it on or off later takes effect at the next restart (`pending_reboot`). The last 1 GB or so is kept.
+	AuditLoggingEnabled *bool `json:"audit_logging_enabled,omitempty"`
+	// Allow 15-minute logins from `POST /databases/{database_id}/iam-token`. Turning it off stops new ones; those already given out end at their own expiry.
+	IAMAuthEnabled *bool `json:"iam_auth_enabled,omitempty"`
+	// Optional secondary region for cross-region backup replication.
+	BackupReplicationRegion *string `json:"backup_replication_region,omitempty"`
+	// Stop the database after this many minutes with no connections: 15 to 10080, or 0 (the default) to leave it running. A stopped database is billed for storage only. It does not start by itself when an application connects: start it with `POST /public/v1/databases/{database_id}/start`. Checked about every 10 minutes. Not allowed on a read replica or a database with a standby.
+	AutoPauseMinutes *int `json:"auto_pause_minutes,omitempty"`
 }
 
 // Database is the API's database object.
 type Database struct {
-	// The admin login to connect as: the one chosen at create, or `dbadmin`.
+	// True when the database refuses plaintext connections and presents a certificate for its hostname that chains to *Get the database CA certificate*.
+	TLSRequired *bool `json:"tls_required,omitempty"`
+	// When true, deletion requests are refused until deletion protection is disabled.
+	DeletionProtection bool `json:"deletion_protection"`
+	// Customer-defined key-value tags (at most 20 pairs).
+	Tags map[string]string `json:"tags"`
+	// Total data-volume filesystem capacity in bytes, or null until first observed.
+	DiskTotalBytes *int `json:"disk_total_bytes"`
+	// Used data-volume filesystem space in bytes, or null until first observed.
+	DiskUsedBytes *int `json:"disk_used_bytes"`
+	// Available data-volume filesystem space in bytes, or null until first observed.
+	DiskAvailBytes *int `json:"disk_avail_bytes"`
+	// Data-volume filesystem usage percentage (0-100), or null until first observed.
+	DiskUsedPercent *int `json:"disk_used_percent"`
+	// Timestamp of the latest disk fullness observation, or null until first observed.
+	DiskMetricsUpdatedAt *time.Time `json:"disk_metrics_updated_at"`
+	// Target plan id while a vertical compute resize is in flight, or null when idle.
+	PendingPlanID *string `json:"pending_plan_id"`
+	// Expiry timestamp of the active TLS server certificate, or null when TLS is not enforced.
+	TLSCertificateNotAfter *time.Time `json:"tls_certificate_not_after"`
+	// Weekly maintenance day (0=Sunday .. 6=Saturday).
+	MaintenanceWindowDay int `json:"maintenance_window_day"`
+	// Weekly maintenance hour in UTC (0-23).
+	MaintenanceWindowHourUTC int `json:"maintenance_window_hour_utc"`
+	// Whether engine updates (same major version) apply on their own during the weekly maintenance window.
+	AutoMinorVersionUpgrade bool `json:"auto_minor_version_upgrade"`
+	// Hour (UTC, 0-23) at which the daily automated backup starts.
+	BackupWindowHourUTC int `json:"backup_window_hour_utc"`
+	// Days of daily automated backups kept (0-35). 0 means automated backups are off.
+	BackupRetentionDays int `json:"backup_retention_days"`
+	// Whether the transaction log is archived for point-in-time copies.
+	PITREnabled bool `json:"pitr_enabled"`
+	// The earliest time a point-in-time copy can be made at: when the oldest backup since the archive began finished. A backup is taken for this as soon as the log starts arriving, so it is usually set within 20 minutes of turning point-in-time recovery on. Null until then.
+	EarliestRestorableTime *time.Time `json:"earliest_restorable_time"`
+	// The latest time a point-in-time copy can be made at, usually within 5 to 10 minutes of now. Null until the first upload.
+	LatestRestorableTime *time.Time `json:"latest_restorable_time"`
+	// Whether the data disk is encrypted at rest. Fixed when the database is created.
+	Encrypted bool `json:"encrypted"`
+	// Your own encryption key (`ek_…`) the disk is encrypted with, or null when Pantech manages the key.
+	KMSKeyID *string `json:"kms_key_id"`
+	// Initial logical database name.
+	InitialDatabaseName *string `json:"initial_database_name"`
+	// Configured initial character set, or null.
+	Charset *string `json:"charset"`
+	// Configured initial collation, or null.
+	Collation *string `json:"collation"`
+	// Configured default timezone, or null.
+	Timezone *string `json:"timezone"`
+	// Latest observed engine-level metrics JSON payload, or null.
+	EngineMetricsJSON *string `json:"engine_metrics_json"`
+	// Primary database id when this database is a read replica, or null.
+	PrimaryDatabaseID *string `json:"primary_database_id"`
+	// `replica` for a read replica, else `standalone`.
+	ReplicaRole string `json:"replica_role"`
+	// Observed replication lag in milliseconds for replicas, or null.
+	ReplicationLagMs *int `json:"replication_lag_ms"`
+	// For a delayed read replica, how many seconds after its primary it applies each change; else 0. Its `replication_lag_ms` includes the delay. 0 again once it is promoted.
+	ReplicationDelaySeconds int `json:"replication_delay_seconds"`
+	// Whether the database keeps a standby copy on another server in the same zone.
+	HAEnabled bool `json:"ha_enabled"`
+	// Zone of the standby (the database's own zone, on another server host), or null when the database has none.
+	StandbyZoneID *string `json:"standby_zone_id"`
+	// Timestamp of the most recent failover, or null.
+	LastFailoverAt *time.Time `json:"last_failover_at"`
+	// Whether connection pooling was asked for. `pooled_port` says whether the pooler runs.
+	PoolingEnabled bool `json:"pooling_enabled"`
+	// Connection pooling mode: `transaction` or `session`.
+	PoolMode string `json:"pool_mode"`
+	// Server connections the pooler keeps per database and login.
+	PoolSize int `json:"pool_size"`
+	// The pooler's port (`6432` PostgreSQL, `6033` MySQL and MariaDB) while it runs, at the database's own hostname; null while it does not.
+	PooledPort *int `json:"pooled_port"`
+	// Always null: the pooler runs at the database's own hostname, on `pooled_port`.
+	PooledHostname *string `json:"pooled_hostname"`
+	// Whether storage grows on its own when less than 10% of it is free.
+	StorageAutoscalingEnabled bool `json:"storage_autoscaling_enabled"`
+	// Upper limit in GB for automatic storage growth, or null.
+	MaxStorageGB *int `json:"max_storage_gb"`
+	// Storage performance tier (gp_ssd or provisioned_iops).
+	StorageTier string `json:"storage_tier"`
+	// Provisioned IOPS for provisioned_iops storage tier, or null.
+	ProvisionedIOPS *int `json:"provisioned_iops"`
+	// Custom engine TCP port if overridden, or null.
+	CustomPort *int `json:"custom_port"`
+	// Whether the database is to be reachable from the internet.
+	PubliclyAccessible bool `json:"publicly_accessible"`
+	// The hostname to connect to from the internet, on the same port, or null while public access is off or being set up (about a minute). From inside the VPC use `hostname`.
+	PublicEndpoint *string `json:"public_endpoint"`
+	// Whether the database has a private endpoint in another VPC, or had one.
+	PrivateLinkEnabled bool `json:"private_link_enabled"`
+	// Attached parameter group id, or null.
+	ParameterGroupID *string `json:"parameter_group_id"`
+	// Whether the database runs the attached group's current parameters: pending (applied within minutes of attaching or editing the group), applied, or failed (the database refused them and kept its previous parameters). Null without a group. One of: pending, applied, failed.
+	ParameterGroupStatus *string `json:"parameter_group_status"`
+	// Why the parameters were not applied when parameter_group_status is failed, for example INVALID_PARAMETER or PARAMETER_GROUP_ENGINE_MISMATCH; otherwise null.
+	ParameterGroupError *string `json:"parameter_group_error"`
+	// True when static parameter changes require a reboot to take effect.
+	PendingReboot bool `json:"pending_reboot"`
+	// Managed extensions enabled on this database.
+	EnabledExtensions []string `json:"enabled_extensions"`
+	// Whether query insights are recorded.
+	PerformanceInsightsEnabled bool `json:"performance_insights_enabled"`
+	// How many days query insights are kept.
+	PerformanceInsightsRetentionDays int `json:"performance_insights_retention_days"`
+	// Whether engine audit logging is enabled.
+	AuditLoggingEnabled bool `json:"audit_logging_enabled"`
+	// Whether 15-minute logins (`POST /databases/{database_id}/iam-token`) are allowed.
+	IAMAuthEnabled bool `json:"iam_auth_enabled"`
+	// Secondary region for cross-region backup replication, or null.
+	BackupReplicationRegion *string `json:"backup_replication_region"`
+	// Pause the database after this many minutes with no connections; 0 never does.
+	AutoPauseMinutes int `json:"auto_pause_minutes"`
+	// When the database was paused because nobody was connected (`auto_pause_minutes`), or null. A paused database is billed for storage only and starts again by itself when someone connects: that first connection waits a few seconds. `observed_state` stays `running`. Null again within about a minute of starting.
+	PausedAt *time.Time `json:"paused_at"`
+	// The admin login to connect as: the one chosen at create, or `dbadmin`. `pantech_admin` for a database created before the login could be chosen.
 	AdminUsername string `json:"admin_username"`
-	// Your security groups attached to the database, in the order attached (at most 5).
+	// Your security groups attached to the database, in the order attached (at most 5). `[]` when none.
 	SecurityGroupIDs []string `json:"security_group_ids"`
-	// The allow-list as the database applies it: its own `access_rules` plus the ranges its security groups add, each range once under its first source.
+	// The allow-list as the database applies it: its own `access_rules` plus the ranges its security groups add, each range once under its first source. In effect once `observed_generation` equals `generation`.
 	EffectiveAccessRules []DatabaseEffectiveAccessRule `json:"effective_access_rules"`
-	// Rules of the attached security groups that add nothing to the database, and why.
+	// Rules of the attached security groups that add nothing to the database, and why. `[]` when none.
 	IgnoredSecurityGroupRules []DatabaseIgnoredSecurityGroupRule `json:"ignored_security_group_rules"`
 	// The database's id, `db_` followed by 26 characters.
 	ID string `json:"id"`
@@ -657,7 +841,7 @@ type Database struct {
 	Name string `json:"name"`
 	// `postgresql`, `mysql` or `mariadb`. One of: postgresql, mysql, mariadb.
 	Engine string `json:"engine"`
-	// The engine's version line, e.g. `18` or `8.4`.
+	// The engine's version line, e.g. `18` or `8.4`. Minor updates within the line are applied by the platform.
 	Version string `json:"version"`
 	// The TCP port to connect to: 5432 for PostgreSQL, 3306 for MySQL and MariaDB.
 	Port int `json:"port"`
@@ -671,13 +855,13 @@ type Database struct {
 	ZoneID string `json:"zone_id"`
 	// Its VPC subnet in a VPC zone; null in a standard zone.
 	SubnetID *string `json:"subnet_id"`
-	// The name to connect to, e.g. `db-7k2q9x4m1a.af-abj-2.db.pantechdynamics.com`.
+	// The name to connect to, e.g. `db-7k2q9x4m1a.af-abj-2.db.pantechdynamics.com`. It resolves to `private_ip` and works only from where that address is reachable. Null until assigned.
 	Hostname *string `json:"hostname"`
-	// The database's private address, never public.
+	// The database's private address, never public. Null until assigned.
 	PrivateIP *string `json:"private_ip"`
 	// What you asked for: `running`, `stopped` or `deleted`. One of: running, stopped, deleted.
 	DesiredState string `json:"desired_state"`
-	// What the platform last observed. One of: pending, provisioning, running, stopping, stopped, deleting, deleted, failed, unknown.
+	// What the platform last observed. A change is complete when it matches `desired_state`; `failed` means the last change could not be made (see the failure fields), and `unknown` means the platform could not check. One of: pending, provisioning, running, stopping, stopped, deleting, deleted, failed, unknown.
 	ObservedState string `json:"observed_state"`
 	// Increases by one with every change you request.
 	Generation int `json:"generation"`
@@ -685,7 +869,7 @@ type Database struct {
 	ObservedGeneration int `json:"observed_generation"`
 	// The database's own allow-list, as set at create or with *Replace access rules*.
 	AccessRules []DatabaseAccessRule `json:"access_rules"`
-	// A stable code for why the last change failed; null when nothing failed.
+	// A stable code for why the last change failed; null when nothing failed. The failed operation's `failure.reason` explains it.
 	FailureCode *string `json:"failure_code"`
 	// When it was created (RFC 3339, UTC).
 	CreatedAt *time.Time `json:"created_at"`
@@ -5722,4 +5906,380 @@ type GoalProposalResource struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
 	Name string `json:"name"`
+}
+
+// UpdateDatabaseRequest is the API's update database request object.
+type UpdateDatabaseRequest struct {
+	Name               *string           `json:"name,omitempty"`
+	DeletionProtection *bool             `json:"deletion_protection,omitempty"`
+	Tags               map[string]string `json:"tags,omitempty"`
+	// Day of the weekly maintenance window, 0 (Sunday) to 6, in UTC.
+	MaintenanceWindowDay *int `json:"maintenance_window_day,omitempty"`
+	// Hour the weekly maintenance window starts, in UTC.
+	MaintenanceWindowHourUTC *int `json:"maintenance_window_hour_utc,omitempty"`
+	// Apply engine minor updates automatically in the maintenance window.
+	AutoMinorVersionUpgrade *bool `json:"auto_minor_version_upgrade,omitempty"`
+	// Hour the daily automated backup is taken, in UTC.
+	BackupWindowHourUTC *int `json:"backup_window_hour_utc,omitempty"`
+	// Days automated daily backups are kept; 0 turns them off.
+	BackupRetentionDays *int `json:"backup_retention_days,omitempty"`
+	// Grow storage on its own when less than 10% of it is free.
+	StorageAutoscalingEnabled *bool `json:"storage_autoscaling_enabled,omitempty"`
+	// The most storage autoscaling grows to, in GB. Left out when turning autoscaling on, it is the most the plan allows.
+	MaxStorageGB *int `json:"max_storage_gb,omitempty"`
+	// Parameter group (dbpg_...) to attach. It must be for the database's engine and version, or the answer is `DATABASE_PARAMETER_GROUP_INVALID`. An empty string detaches the current group, and the database goes back to its engine's defaults. Left out, the group stays.
+	ParameterGroupID                 *string `json:"parameter_group_id,omitempty"`
+	PerformanceInsightsEnabled       *bool   `json:"performance_insights_enabled,omitempty"`
+	PerformanceInsightsRetentionDays *int    `json:"performance_insights_retention_days,omitempty"`
+	// Point-in-time recovery. Needs `backup_retention_days` of 1 or more.
+	PITREnabled *bool `json:"pitr_enabled,omitempty"`
+	// Allow 15-minute logins from `POST /public/v1/databases/{database_id}/iam-token`.
+	IAMAuthEnabled *bool `json:"iam_auth_enabled,omitempty"`
+	// Record activity in the audit log (`GET /public/v1/databases/{database_id}/logs?type=audit`). Applied within about 10 minutes. On PostgreSQL it takes effect at the next restart: the database then shows `pending_reboot`.
+	AuditLoggingEnabled *bool `json:"audit_logging_enabled,omitempty"`
+	// Stop the database after this many minutes with no connections: 15 to 10080, or 0 to leave it running. It does not start by itself when an application connects.
+	AutoPauseMinutes *int `json:"auto_pause_minutes,omitempty"`
+	// Reachable from the internet at `public_endpoint`, from the addresses its access rules allow. Databases in a VPC subnet only. The public address is billed hourly while it is held.
+	PubliclyAccessible *bool `json:"publicly_accessible,omitempty"`
+	PrivateLinkEnabled *bool `json:"private_link_enabled,omitempty"`
+}
+
+// ResizeDatabaseRequest is the API's resize database request object.
+type ResizeDatabaseRequest struct {
+	PlanSlug string `json:"plan_slug"`
+}
+
+// UpsertDatabaseAlertRequest is the API's upsert database alert request object.
+type UpsertDatabaseAlertRequest struct {
+	// One of: disk_used_percent, cpu_percent, connections_percent.
+	Metric    string `json:"metric"`
+	Threshold int    `json:"threshold"`
+	Enabled   *bool  `json:"enabled,omitempty"`
+}
+
+// CreateDatabaseUserRequest is the API's create database user request object.
+type CreateDatabaseUserRequest struct {
+	// 1-63 lowercase letters, digits or underscores, starting with a letter. Not the admin login or a reserved name.
+	Username string `json:"username"`
+	Password string `json:"password"`
+	// Optional. A logical database the new user gets all privileges on. Without it the user can sign in but has no access to any database.
+	Database *string `json:"database,omitempty"`
+}
+
+// CreateLogicalDatabaseRequest is the API's create logical database request object.
+type CreateLogicalDatabaseRequest struct {
+	Name string `json:"name"`
+}
+
+// CreateDatabaseReplicaRequest is the API's create database replica request object.
+type CreateDatabaseReplicaRequest struct {
+	Name     string  `json:"name"`
+	PlanSlug *string `json:"plan_slug,omitempty"`
+	// How long after its primary the replica applies each change, up to 24 hours. Cannot be changed later.
+	ReplicationDelaySeconds *int `json:"replication_delay_seconds,omitempty"`
+}
+
+// ConfigureDatabasePoolingRequest is the API's configure database pooling request object.
+type ConfigureDatabasePoolingRequest struct {
+	// Run the pooler (true) or stop it (false).
+	Enabled bool `json:"enabled"`
+	// Defaults to `transaction`. One of: transaction, session.
+	PoolMode *string `json:"pool_mode,omitempty"`
+	// Server connections per database and login. Defaults to 25.
+	PoolSize *int `json:"pool_size,omitempty"`
+}
+
+// CreateDatabaseEncryptionKeyRequest is the API's create database encryption key request object.
+type CreateDatabaseEncryptionKeyRequest struct {
+	// 1 to 128 characters.
+	Name string `json:"name"`
+}
+
+// CreateDatabasePrivateEndpointRequest is the API's create database private endpoint request object.
+type CreateDatabasePrivateEndpointRequest struct {
+	// An active subnet of another of your VPCs, in the database's zone.
+	SubnetID string `json:"subnet_id"`
+}
+
+// CreateDatabaseParameterGroupRequest is the API's create database parameter group request object.
+type CreateDatabaseParameterGroupRequest struct {
+	Name        string            `json:"name"`
+	Engine      string            `json:"engine"`
+	Version     string            `json:"version"`
+	Description *string           `json:"description,omitempty"`
+	Parameters  map[string]string `json:"parameters,omitempty"`
+}
+
+// UpdateDatabaseParameterGroupRequest is the API's update database parameter group request object.
+type UpdateDatabaseParameterGroupRequest struct {
+	Description *string           `json:"description,omitempty"`
+	Parameters  map[string]string `json:"parameters,omitempty"`
+}
+
+// UpdateDatabaseExtensionsRequest is the API's update database extensions request object.
+type UpdateDatabaseExtensionsRequest struct {
+	Extensions []string `json:"extensions"`
+}
+
+// UpgradeDatabaseRequest is the API's upgrade database request object.
+type UpgradeDatabaseRequest struct {
+	TargetVersion string `json:"target_version"`
+}
+
+// CreateDatabaseBlueGreenRequest is the API's create database blue green request object.
+type CreateDatabaseBlueGreenRequest struct {
+	// The green's plan, by slug. Left out, the database's own.
+	TargetPlan *string `json:"target_plan,omitempty"`
+	// The green's parameter group, for the database's engine and version. Left out, the database's own.
+	TargetParameterGroupID *string `json:"target_parameter_group_id,omitempty"`
+	// The green's engine version: the database's own, or a newer version of its engine that is offered in its region. A newer version needs a parameter group made for it, or for any version, if the database has one. Left out, the database's own.
+	TargetEngineVersion *string `json:"target_engine_version,omitempty"`
+}
+
+// CreateDatabaseTemporaryLoginRequest is the API's create database temporary login request object.
+type CreateDatabaseTemporaryLoginRequest struct {
+	// The database user the login acts as: the admin login or one of the database's users.
+	DatabaseUser string `json:"database_user"`
+}
+
+// DatabaseMetrics is the API's database metrics object.
+type DatabaseMetrics struct {
+	Interval             string           `json:"interval"`
+	Available            bool             `json:"available"`
+	SampledAt            *time.Time       `json:"sampled_at"`
+	Points               []map[string]any `json:"points"`
+	DiskTotalBytes       *int             `json:"disk_total_bytes"`
+	DiskUsedBytes        *int             `json:"disk_used_bytes"`
+	DiskAvailBytes       *int             `json:"disk_avail_bytes"`
+	DiskUsedPercent      *int             `json:"disk_used_percent"`
+	DiskMetricsUpdatedAt *time.Time       `json:"disk_metrics_updated_at"`
+}
+
+// DatabaseMaintenanceList is the API's database maintenance list object.
+type DatabaseMaintenanceList struct {
+	Events []map[string]any `json:"events"`
+}
+
+// DatabaseLogs is the API's database logs object.
+type DatabaseLogs struct {
+	Type  string   `json:"type"`
+	Lines []string `json:"lines"`
+}
+
+// DatabaseAlertList is the API's database alert list object.
+type DatabaseAlertList struct {
+	Rules []DatabaseAlertRule `json:"rules"`
+}
+
+// DatabaseReplicaList is the API's database replica list object.
+type DatabaseReplicaList struct {
+	Replicas []Database `json:"replicas"`
+}
+
+// DatabaseEncryptionKeyList is the API's database encryption key list object.
+type DatabaseEncryptionKeyList struct {
+	EncryptionKeys []DatabaseEncryptionKey `json:"encryption_keys"`
+}
+
+// DatabasePrivateEndpointList is the API's database private endpoint list object.
+type DatabasePrivateEndpointList struct {
+	PrivateEndpoints []DatabasePrivateEndpoint `json:"private_endpoints"`
+}
+
+// DatabaseParameterGroupList is the API's database parameter group list object.
+type DatabaseParameterGroupList struct {
+	ParameterGroups []DatabaseParameterGroup `json:"parameter_groups"`
+}
+
+// DatabaseInsights is the API's database insights object.
+type DatabaseInsights struct {
+	// Whether the engine's statement statistics are on.
+	Enabled bool `json:"enabled"`
+	// Always 0. Statistics are cumulative since the engine last reset them, not kept for a period.
+	RetentionDays int `json:"retention_days"`
+	// The statement texts of queries, in the same order.
+	TopQueries []string                `json:"top_queries"`
+	Queries    []DatabaseInsightsQuery `json:"queries"`
+}
+
+// DatabaseRecommendations is the API's database recommendations object.
+type DatabaseRecommendations struct {
+	Recommendations []map[string]any `json:"recommendations"`
+}
+
+// DatabaseBlueGreenList is the API's database blue green list object.
+type DatabaseBlueGreenList struct {
+	Deployments []DatabaseBlueGreenDeployment `json:"deployments"`
+}
+
+// DatabaseTemporaryLogin is the API's database temporary login object.
+type DatabaseTemporaryLogin struct {
+	// The user name to connect with: `pantech_iam_` and 16 letters and digits.
+	Login string `json:"login"`
+	// The login's password. Secret: shown once.
+	Token string `json:"token"`
+	// The database user the login acts as.
+	DatabaseUser string `json:"database_user"`
+	// When the login stops working for new connections.
+	ExpiresAt *time.Time `json:"expires_at"`
+}
+
+// DatabaseExportList is the API's database export list object.
+type DatabaseExportList struct {
+	Exports []DatabaseExport `json:"exports"`
+}
+
+// DatabaseAlertRule is the API's database alert rule object.
+type DatabaseAlertRule struct {
+	// The rule's id, `dba_…`.
+	ID         string `json:"id"`
+	DatabaseID string `json:"database_id"`
+	// One of: disk_used_percent, cpu_percent, connections_percent.
+	Metric string `json:"metric"`
+	// The percentage the rule fires at.
+	Threshold int  `json:"threshold"`
+	Enabled   bool `json:"enabled"`
+	// Whether the alert is on now.
+	Firing bool `json:"firing"`
+	// What the last check read, as a percentage. Null before the first check.
+	LastValue *int `json:"last_value"`
+	// When the rule was last checked. It does not move while the database is stopped or cannot be reached.
+	LastEvaluatedAt *time.Time `json:"last_evaluated_at"`
+	// When the rule last fired.
+	LastTriggeredAt *time.Time `json:"last_triggered_at"`
+	CreatedAt       *time.Time `json:"created_at"`
+	UpdatedAt       *time.Time `json:"updated_at"`
+}
+
+// DatabaseEncryptionKey is the API's database encryption key object.
+type DatabaseEncryptionKey struct {
+	// ek_…
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Databases can start with the key only while it is `active`. `disabled` once both key servers have stopped answering for it. One of: creating, active, disabling, disabled, enabling, deleting, deleted.
+	Status    string     `json:"status"`
+	CreatedAt *time.Time `json:"created_at"`
+	UpdatedAt *time.Time `json:"updated_at"`
+}
+
+// DatabasePrivateEndpoint is the API's database private endpoint object.
+type DatabasePrivateEndpoint struct {
+	// dbpe_…
+	ID         string `json:"id"`
+	DatabaseID string `json:"database_id"`
+	SubnetID   string `json:"subnet_id"`
+	// One of: creating, active, failed, deleting, deleted.
+	Status string `json:"status"`
+	// The name applications in that VPC connect to. Set while it is active.
+	Hostname *string `json:"hostname"`
+	// Its address in the subnet. Set while it is active.
+	PrivateIP *string    `json:"private_ip"`
+	CreatedAt *time.Time `json:"created_at"`
+	UpdatedAt *time.Time `json:"updated_at"`
+}
+
+// DatabaseParameterGroup is the API's database parameter group object.
+type DatabaseParameterGroup struct {
+	// The group's id.
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// One of: postgresql, mysql, mariadb.
+	Engine string `json:"engine"`
+	// The engine version line it is for, e.g. `18` or `8.4`.
+	Version     string `json:"version"`
+	Description string `json:"description"`
+	// Engine settings by name.
+	Parameters map[string]string `json:"parameters"`
+	CreatedAt  *time.Time        `json:"created_at"`
+	UpdatedAt  *time.Time        `json:"updated_at"`
+}
+
+// DatabaseInsightsQuery is the API's database insights query object.
+type DatabaseInsightsQuery struct {
+	// Normalized statement text
+	Query   string  `json:"query"`
+	Calls   int64   `json:"calls"`
+	TotalMs float64 `json:"total_ms"`
+	MeanMs  float64 `json:"mean_ms"`
+	Rows    int64   `json:"rows"`
+}
+
+// DatabaseBlueGreenDeployment is the API's database blue green deployment object.
+type DatabaseBlueGreenDeployment struct {
+	ID                     string  `json:"id"`
+	SourceDatabaseID       string  `json:"source_database_id"`
+	TargetDatabaseID       *string `json:"target_database_id"`
+	TargetEngineVersion    string  `json:"target_engine_version"`
+	TargetPlanID           *string `json:"target_plan_id"`
+	TargetParameterGroupID *string `json:"target_parameter_group_id"`
+	// `provisioning` while the green is built; `available` once it can be switched in; `switched_over` once the database runs on it, with the old server kept until `retained_until`; `completed` once the old server is deleted; `cancelled`; or `failed` if the green could not be built. One of: provisioning, available, switching_over, switched_over, completed, cancelled, failed.
+	Status string `json:"status"`
+	// The green's own hostname, to test it on before the switchover.
+	GreenHostname *string    `json:"green_hostname"`
+	SwitchoverAt  *time.Time `json:"switchover_at"`
+	// When the old server is deleted, after a switchover.
+	RetainedUntil *time.Time `json:"retained_until"`
+	FailureCode   *string    `json:"failure_code"`
+	CreatedAt     *time.Time `json:"created_at"`
+}
+
+// DatabaseExport is the API's database export object.
+type DatabaseExport struct {
+	// dbx_…
+	ID          string `json:"id"`
+	DatabaseID  string `json:"database_id"`
+	OperationID string `json:"operation_id"`
+	// One of: pending, starting, running, succeeded, failed.
+	Status string `json:"status"`
+	// The data's size when the export began: what is billed.
+	DataBytes int64 `json:"data_bytes"`
+	// The gzip file's size; 0 until it succeeds.
+	SizeBytes int64 `json:"size_bytes"`
+	// The file's SHA-256, hex. Once it succeeds.
+	Sha256 *string `json:"sha256"`
+	// Why it failed: DATABASE_EXPORT_FAILED, DATABASE_EXPORT_TOO_LARGE, DATABASE_EXPORT_INTERRUPTED, DATABASE_EXPORT_TIMED_OUT, DATABASE_EXPORT_BUSY, DATABASE_NOT_READY or DATABASE_FEATURE_NOT_AVAILABLE.
+	FailureCode *string    `json:"failure_code"`
+	CreatedAt   *time.Time `json:"created_at"`
+	CompletedAt *time.Time `json:"completed_at"`
+	// When the link stops working and the file is deleted.
+	ExpiresAt *time.Time `json:"expires_at"`
+	// A signed link to the file, while it can be downloaded. Anyone holding it can download the data: treat it as a secret.
+	DownloadURL *string `json:"download_url"`
+	// The same link for downloading over the internet, from outside your servers on the private network. Null when the file cannot be downloaded or internet downloads are not offered. Treat it as a secret too.
+	InternetDownloadURL *string `json:"internet_download_url"`
+}
+
+// DatabaseAlertRuleSaved is the API's database alert rule saved object.
+type DatabaseAlertRuleSaved struct {
+	// The rule's id, `dba_…`.
+	ID         string `json:"id"`
+	DatabaseID string `json:"database_id"`
+	// One of: disk_used_percent, cpu_percent, connections_percent.
+	Metric string `json:"metric"`
+	// The percentage the rule fires at.
+	Threshold int  `json:"threshold"`
+	Enabled   bool `json:"enabled"`
+}
+
+// DatabaseReplicaAccepted is the API's database replica accepted object.
+type DatabaseReplicaAccepted struct {
+	// The order that pays for the replica, when it has one. Follow it at `GET /public/v1/database-orders/{order_id}`.
+	OrderID *string `json:"order_id,omitempty"`
+	// The replica's id.
+	DatabaseID *string `json:"database_id,omitempty"`
+	// The replica's id.
+	ResourceID string `json:"resource_id"`
+	// The order's status (see `DatabaseOrder.status`), or the operation's when there is no order.
+	Status string `json:"status"`
+	// The operation building the replica; null until an order is paid.
+	OperationID *string `json:"operation_id"`
+	FailureCode *string `json:"failure_code"`
+	// The order's initial payment, in minor units (kobo or cents).
+	AmountMinor *int64 `json:"amount_minor,omitempty"`
+	// One of: NGN, USD.
+	Currency      *string `json:"currency,omitempty"`
+	AdminUsername *string `json:"admin_username,omitempty"`
+	// As for a new database: true only when a password was generated and is in `password`.
+	PasswordReturned bool    `json:"password_returned"`
+	Password         *string `json:"password"`
 }

@@ -5,6 +5,24 @@ adds a line under **Unreleased**. Releasing renames that heading to the version 
 (`## v0.2.0 — 2026-11-02`); a push to main whose newest heading is an untagged version tags it and
 publishes a GitHub release with that section as its notes.
 
+## Unreleased
+
+### Added
+
+- Managed database settings and features on `c.Databases`: `Update` (deletion protection, tags, maintenance and
+  backup windows, point-in-time restore, pooling, parameter group and the other settings), `Reboot`, `Resize`,
+  `Metrics`, `Logs`, `Insights`, `Recommendations`, `ListMaintenance` / `ApplyMaintenance`, alert rules
+  (`ListAlerts`, `PutAlert`, `DeleteAlert`), logins and logical databases (`CreateUser`, `DeleteUser`,
+  `CreateLogicalDatabase`, `DeleteLogicalDatabase`), `SetExtensions`, read replicas and standby (`ListReplicas`,
+  `CreateReplica`, `Promote`, `Failover`), `SetPooling`, version upgrades and blue-green deployments
+  (`Upgrade`, `ListBlueGreen`, `CreateBlueGreen`, `SwitchoverBlueGreen`, `CancelBlueGreen`), 15-minute logins
+  (`CreateTemporaryLogin`, never retried), exports (`Export`, `ListExports`), private endpoints
+  (`ListPrivateEndpoints`, `CreatePrivateEndpoint`, `DeletePrivateEndpoint`), parameter groups
+  (`ListParameterGroups`, `CreateParameterGroup`, `UpdateParameterGroup`, `DeleteParameterGroup`) and your own
+  disk encryption keys (`ListEncryptionKeys`, `CreateEncryptionKey`, `EnableEncryptionKey`,
+  `DisableEncryptionKey`, `DeleteEncryptionKey`).
+- `Database` and `CreateDatabaseRequest` carry every database setting in the API.
+
 ## v0.15.0 — 2026-12-16
 
 ### Added

@@ -658,3 +658,42 @@ func (p *UploadMultipartPartParams) values() url.Values {
 	}
 	return v
 }
+
+// DatabaseMetricsParams are the query parameters of database metrics. Zero values are left out.
+type DatabaseMetricsParams struct {
+	// The time range. One of: 1h, 24h, 7d, 30d.
+	Interval string
+}
+
+func (p *DatabaseMetricsParams) values() url.Values {
+	v := url.Values{}
+	if p == nil {
+		return v
+	}
+	if p.Interval != "" {
+		v.Set("interval", p.Interval)
+	}
+	return v
+}
+
+// DatabaseLogsParams are the query parameters of database logs. Zero values are left out.
+type DatabaseLogsParams struct {
+	// Which log; error when left out. One of: error, slow, audit.
+	Type string
+	// How many of the last lines to return, 1 to 2000; 100 when left out.
+	Tail int
+}
+
+func (p *DatabaseLogsParams) values() url.Values {
+	v := url.Values{}
+	if p == nil {
+		return v
+	}
+	if p.Type != "" {
+		v.Set("type", p.Type)
+	}
+	if p.Tail != 0 {
+		v.Set("tail", strconv.Itoa(p.Tail))
+	}
+	return v
+}
