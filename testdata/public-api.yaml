@@ -1188,7 +1188,7 @@ paths:
                 $ref: "#/components/schemas/Problem"
         501:
           description: |-
-            `DATABASE_FEATURE_NOT_AVAILABLE`: the request changes a setting that cannot be changed on a running database or is not available yet (storage tier or IOPS, private endpoint setting, cross-region backup copies). Sending the current value is accepted. A field left out keeps its current value.
+            `DATABASE_FEATURE_NOT_AVAILABLE`: the request changes a setting that cannot be changed on a running database or is not available yet (storage tier or IOPS, private endpoint setting). Sending the current value is accepted. A field left out keeps its current value.
           content:
             "application/problem+json":
               schema:
@@ -39308,9 +39308,6 @@ components:
         iam_auth_enabled:
           type: boolean
           description: "Allow 15-minute logins from `POST /databases/{database_id}/iam-token`. Turning it off stops new ones; those already given out end at their own expiry."
-        backup_replication_region:
-          type: string
-          description: "Optional secondary region for cross-region backup replication."
         auto_pause_minutes:
           type: integer
           minimum: 0
@@ -39404,7 +39401,6 @@ components:
         - performance_insights_retention_days
         - audit_logging_enabled
         - iam_auth_enabled
-        - backup_replication_region
         - auto_pause_minutes
         - paused_at
       properties:
@@ -39579,9 +39575,6 @@ components:
         iam_auth_enabled:
           type: boolean
           description: "Whether 15-minute logins (`POST /databases/{database_id}/iam-token`) are allowed."
-        backup_replication_region:
-          type: [string, "null"]
-          description: "Secondary region for cross-region backup replication, or null."
         auto_pause_minutes:
           type: integer
           description: "Pause the database after this many minutes with no connections; 0 never does."

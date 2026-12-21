@@ -705,8 +705,6 @@ type CreateDatabaseRequest struct {
 	AuditLoggingEnabled *bool `json:"audit_logging_enabled,omitempty"`
 	// Allow 15-minute logins from `POST /databases/{database_id}/iam-token`. Turning it off stops new ones; those already given out end at their own expiry.
 	IAMAuthEnabled *bool `json:"iam_auth_enabled,omitempty"`
-	// Optional secondary region for cross-region backup replication.
-	BackupReplicationRegion *string `json:"backup_replication_region,omitempty"`
 	// Stop the database after this many minutes with no connections: 15 to 10080, or 0 (the default) to leave it running. A stopped database is billed for storage only. It does not start by itself when an application connects: start it with `POST /public/v1/databases/{database_id}/start`. Checked about every 10 minutes. Not allowed on a read replica or a database with a standby.
 	AutoPauseMinutes *int `json:"auto_pause_minutes,omitempty"`
 }
@@ -821,8 +819,6 @@ type Database struct {
 	AuditLoggingEnabled bool `json:"audit_logging_enabled"`
 	// Whether 15-minute logins (`POST /databases/{database_id}/iam-token`) are allowed.
 	IAMAuthEnabled bool `json:"iam_auth_enabled"`
-	// Secondary region for cross-region backup replication, or null.
-	BackupReplicationRegion *string `json:"backup_replication_region"`
 	// Pause the database after this many minutes with no connections; 0 never does.
 	AutoPauseMinutes int `json:"auto_pause_minutes"`
 	// When the database was paused because nobody was connected (`auto_pause_minutes`), or null. A paused database is billed for storage only and starts again by itself when someone connects: that first connection waits a few seconds. `observed_state` stays `running`. Null again within about a minute of starting.
