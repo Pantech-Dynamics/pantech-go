@@ -898,7 +898,8 @@ if !est.PricingComplete {
 }
 ```
 
-`ListDiskOfferings` and `QuoteDiskOffering` take an optional `Currency`.
+`ListDiskOfferingsWithParams` and `QuoteDiskOffering` take an optional `Currency`; `ListDiskOfferings` lists
+the offerings in the organization's currency.
 
 ## Idempotency
 

@@ -84,7 +84,7 @@ var operationMethods = map[string]any{
 	"createTunnelCredential":            (*TunnelsService).CreateCredential,
 	"revokeTunnelCredential":            (*TunnelsService).RevokeCredential,
 	"getTunnelSummary":                  (*TunnelsService).Summary,
-	"listDiskOfferings":                 (*CatalogService).ListDiskOfferings,
+	"listDiskOfferings":                 (*CatalogService).ListDiskOfferingsWithParams,
 	"quoteDiskOffering":                 (*CatalogService).QuoteDiskOffering,
 	"listDatabaseEngines":               (*CatalogService).ListDatabaseEngines,
 	"listKubernetesVersions":            (*CatalogService).ListKubernetesVersions,

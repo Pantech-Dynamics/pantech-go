@@ -132,7 +132,7 @@ func TestDiskOfferingsCurrency(t *testing.T) {
 		status(422, `{"title":"Invalid","code":"UNSUPPORTED_CURRENCY","detail":"Use NGN or USD."}`))
 	c := newTestClientAt(t, rec.srv.URL)
 	ctx := context.Background()
-	offs, err := c.Catalog.ListDiskOfferings(ctx, &ListDiskOfferingsParams{Currency: "USD"})
+	offs, err := c.Catalog.ListDiskOfferingsWithParams(ctx, &ListDiskOfferingsParams{Currency: "USD"})
 	if err != nil || offs[0].MonthlyPriceMinor != 10 || offs[0].PricePerGBHourMicros != 13699 || rec.request(0).URL.Query().Get("currency") != "USD" {
 		t.Fatalf("offerings %+v err %v", offs, err)
 	}
@@ -142,8 +142,22 @@ func TestDiskOfferingsCurrency(t *testing.T) {
 	if q := rec.request(1).URL.Query(); q.Get("currency") != "NGN" || q.Get("size_gb") != "50" {
 		t.Fatalf("quote query %q", rec.request(1).URL.RawQuery)
 	}
-	if _, err := c.Catalog.ListDiskOfferings(ctx, &ListDiskOfferingsParams{Currency: "EUR"}); !IsCode(err, CodeUnsupportedCurrency) {
+	if _, err := c.Catalog.ListDiskOfferingsWithParams(ctx, &ListDiskOfferingsParams{Currency: "EUR"}); !IsCode(err, CodeUnsupportedCurrency) {
 		t.Fatalf("err %v", err)
+	}
+}
+
+// ListDiskOfferings keeps its v0.16 signature: no params, no currency query.
+func TestDiskOfferingsBackwardsCompatible(t *testing.T) {
+	rec := newRecorder(t, ok(`{"data":[{"slug":"ssd","name":"SSD","currency":"NGN","monthly_price_minor":2000}],"next_cursor":null}`))
+	c := newTestClientAt(t, rec.srv.URL)
+	var list func(context.Context, ...RequestOption) ([]DiskOffering, error) = c.Catalog.ListDiskOfferings
+	offs, err := list(context.Background())
+	if err != nil || len(offs) != 1 || offs[0].MonthlyPriceMinor != 2000 {
+		t.Fatalf("offerings %+v err %v", offs, err)
+	}
+	if q := rec.request(0).URL.RawQuery; strings.Contains(q, "currency") {
+		t.Fatalf("query %q", q)
 	}
 }
 

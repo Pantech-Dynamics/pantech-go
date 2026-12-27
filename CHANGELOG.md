@@ -37,6 +37,9 @@ publishes a GitHub release with that section as its notes.
   `LoadBalancers.GetIPPreset`, `CreateLoadBalancerRequest.Security`, and `LoadBalancer.Appliance`,
   `LoadBalancer.Security` and `LoadBalancer.WAFStatus`. `SecurityGroupRule.SourcePreset` admits a managed
   range set (`cloudflare`) on a security group.
+- `Catalog.ListDiskOfferingsWithParams` lists disk offerings with `*ListDiskOfferingsParams` (set `Currency` to
+  price them in `NGN` or `USD`). `Catalog.ListDiskOfferings` keeps its signature and lists them in the
+  organization's currency.
 - Prices: `Catalog.GetRateCard`; `PricingEstimateRequest` prices object storage, databases, load balancers,
   public IPs, DNS zones, Kubernetes clusters and functions, with optional VAT, and `PricingEstimate` returns
   each of them plus `UnpricedLines`, `VAT` and `TotalMinor`. `DiskOffering.MonthlyPriceMinor` and
@@ -53,8 +56,6 @@ publishes a GitHub release with that section as its notes.
 
 ### Changed
 
-- `Catalog.ListDiskOfferings` takes `*ListDiskOfferingsParams` (pass `nil` for the previous behaviour, or set
-  `Currency` to price in `NGN` or `USD`).
 - `CreateInstanceRequest.ImageSlug` is left out of the request when empty, so `ImageID` or `AppSlug` can be sent
   instead.
 - The API no longer requires an Idempotency-Key on DELETE. The SDK still sends one, reused on every retry, so a

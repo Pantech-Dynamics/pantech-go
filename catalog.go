@@ -33,11 +33,20 @@ func (s *CatalogService) ListImages(ctx context.Context, opts ...RequestOption) 
 }
 
 // ListDiskOfferings lists disk offerings with their hourly and monthly
-// prices: GET /disk-offerings. params may be nil; Currency prices them in
-// `NGN` or `USD` instead of the organization's currency.
+// prices, in the organization's currency: GET /disk-offerings.
 // Scope: read.
 // It follows next_cursor until the list ends, so the slice holds every item.
-func (s *CatalogService) ListDiskOfferings(ctx context.Context, params *ListDiskOfferingsParams, opts ...RequestOption) ([]DiskOffering, error) {
+// Use ListDiskOfferingsWithParams to price them in another currency.
+func (s *CatalogService) ListDiskOfferings(ctx context.Context, opts ...RequestOption) ([]DiskOffering, error) {
+	return s.ListDiskOfferingsWithParams(ctx, nil, opts...)
+}
+
+// ListDiskOfferingsWithParams lists disk offerings like ListDiskOfferings,
+// with query parameters: GET /disk-offerings. params may be nil; Currency
+// prices them in `NGN` or `USD` instead of the organization's currency.
+// Scope: read.
+// It follows next_cursor until the list ends, so the slice holds every item.
+func (s *CatalogService) ListDiskOfferingsWithParams(ctx context.Context, params *ListDiskOfferingsParams, opts ...RequestOption) ([]DiskOffering, error) {
 	return listAll[DiskOffering](ctx, s.c, "/disk-offerings", params.values(), opts...)
 }
 
