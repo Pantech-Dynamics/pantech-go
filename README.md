@@ -784,6 +784,52 @@ Apps come in two admin modes (`App.AdminMode`):
 
 `Instances.GetApp` shows the app's URL, admin state and the firewall rules Pantech made for it.
 
+### Apps in a VPC subnet
+
+Outside a VPC, Pantech gives the server a firewall of its own that opens only the app's ports.
+In a VPC subnet it cannot do that safely: the subnet's firewall rules are yours, and **a subnet
+rule admits traffic to every server in the subnet, not only the app's**. So Pantech never
+changes subnet rules by itself (`InstanceApp.FirewallManaged` is false). Until the rules are in
+place the app is unreachable from the internet, even with `AppSettings.PublicIP`.
+
+`Instances.GetApp` lists what the app needs in `RequiredSubnetRules`; each rule says whether
+the subnet already admits it (`Present`) and suggests a free rule `Number`. `SubnetAccess` is
+`configured_by_customer` once every rule is in place, `not_configured` otherwise.
+
+Choose one of these, safest first:
+
+1. Put the app in a subnet of its own, so subnet-wide rules reach only it.
+2. Add narrower rules yourself with `c.FirewallRules.Create` (for example the web port only).
+3. Let Pantech add exactly the missing rules, once you have reviewed them and accept that they
+   also apply to the other servers in the subnet:
+
+```go
+app, err := c.Instances.GetApp(ctx, "vm_123")
+for _, r := range app.RequiredSubnetRules {
+	if !r.Present {
+		fmt.Printf("will add: %s %d-%d from %s (%s)\n", r.Protocol, r.PortStart, r.PortEnd, r.Source, r.Purpose)
+	}
+}
+// AcknowledgeSubnetWide must be true; false is refused with 422 SUBNET_WIDE_ACKNOWLEDGEMENT_REQUIRED.
+app, err = c.Instances.AddAppSubnetRules(ctx, "vm_123", pantech.AddAppSubnetRulesRequest{AcknowledgeSubnetWide: true})
+fmt.Println(*app.SubnetAccess, app.AddedSubnetRuleIDs) // configured_by_customer [fwr_...]
+```
+
+Calling it again adds nothing. Your own rules are never changed, and a deny rule of yours with a
+lower number still takes precedence. The rules it added are removed when the server is deleted.
+
+| Code | What to do |
+|---|---|
+| `SUBNET_WIDE_ACKNOWLEDGEMENT_REQUIRED` | Review `RequiredSubnetRules`, then send `AcknowledgeSubnetWide: true`. |
+| `APP_NOT_IN_VPC` | Nothing: outside a VPC the server's own firewall already opens the app's ports. |
+| `APP_SERVER_NOT_ACTIVE` | The server is being deleted or failed; there is nothing to open. |
+| `FIREWALL_RULES_NOT_SUPPORTED` | The subnet does not take firewall rules. |
+| `RULE_NUMBER_TAKEN` | Other rules took the suggested numbers at the same moment: call again. |
+
+Deleting such a server with `AppSettings.PublicIP` takes two steps: `Instances.Delete` returns
+the operation that releases the static IP (its `ResourceID` is the server), and the server itself
+is deleted automatically about a minute later.
+
 ## Managed Valkey
 
 Valkey is an in-memory key-value store, compatible with Redis clients, for caches, sessions and
@@ -825,7 +871,10 @@ fmt.Println("Then:", tun.RunCommand) // pantech-tunnel http 3000 --name myapp
 
 The code and the secret are shown only in that answer, and the call is never retried (a repeat is
 409 `TUNNEL_CREDENTIAL_REPLAYED`): if the answer was lost, list the credentials and revoke the one
-that was never received. Revoke a credential with `Tunnels.RevokeCredential` when a machine is
+that was never received. A credential made without `Enrollment` returns a `ptc_…` `Secret` instead:
+store it in your secret manager. Its `LoginCommand` never contains the secret; it reads it from
+the `PANTECH_TUNNEL_CREDENTIAL` environment variable and passes it on standard input, so set that
+variable from your secret store on the machine first. Revoke a credential with `Tunnels.RevokeCredential` when a machine is
 retired; its clients are disconnected within 15 seconds.
 
 To serve your own domain, add it, create the CNAME and TXT records it returns at your DNS host,
@@ -836,7 +885,8 @@ d, err := c.Tunnels.AddDomain(ctx, tun.ID, pantech.AddTunnelDomainRequest{Hostna
 for _, r := range d.Records {
 	fmt.Println(r.Type, r.Name, r.Value) // create these records
 }
-d, err = c.Tunnels.VerifyDomain(ctx, tun.ID, d.ID) // 409 TUNNEL_DOMAIN_NOT_VERIFIED until DNS has them
+d, err = c.Tunnels.VerifyDomain(ctx, tun.ID, d.ID) // 409 TUNNEL_DOMAIN_NOT_VERIFIED until DNS has them,
+// 409 TUNNEL_DOMAIN_TAKEN if the name is verified on another tunnel
 d, err = c.Tunnels.UpdateDomain(ctx, tun.ID, d.ID, pantech.UpdateTunnelDomainRequest{CertificateID: pantech.Ptr("cert_123")})
 ```
 

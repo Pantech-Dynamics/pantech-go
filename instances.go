@@ -92,7 +92,16 @@ func (s *InstancesService) GetActivity(ctx context.Context, instanceID string, o
 	return &out, nil
 }
 
-// Delete deletes an instance: DELETE /instances/{instance_id}.
+// Delete deletes an instance and its root disk: DELETE /instances/{instance_id}.
+// This cannot be undone; attached volumes are detached and kept.
+//
+// A one-click app instance in a VPC with AppSettings.PublicIP is deleted in
+// two steps: the returned operation releases the static IP Pantech attached
+// for it (its ResourceID is the instance), and the instance itself is
+// deleted automatically about a minute later. Wait for the instance to be
+// gone, not only for the operation. Everything else Pantech created for the
+// app (its own firewall and the rules AddAppSubnetRules added) is removed
+// once the instance is gone; your own resources never are.
 // Scope: write.
 func (s *InstancesService) Delete(ctx context.Context, instanceID string, opts ...RequestOption) (*Accepted, error) {
 	var out Accepted

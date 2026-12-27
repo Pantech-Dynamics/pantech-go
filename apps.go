@@ -68,13 +68,45 @@ func (s *InstancesService) RevealAppCredentials(ctx context.Context, instanceID 
 // have made your own account in it: POST /instances/{instance_id}/app/open-admin.
 // Until then the page answers only AppSettings.AdminAccessCIDR, so nobody
 // else can claim the administrator account. Pantech changes the instance's
-// own firewall (or, in a VPC, adds a rule to its subnet); SSH stays limited
-// to your address. An instance using a firewall you chose is 409
-// APP_FIREWALL_NOT_MANAGED: open the port there yourself.
+// own firewall; SSH stays limited to your address. In a VPC subnet no subnet
+// rule is changed: the answer's RequiredSubnetRules then lists the admin
+// port from 0.0.0.0/0, to add yourself or with AddAppSubnetRules. An
+// instance using a firewall you chose is 409 APP_FIREWALL_NOT_MANAGED: open
+// the port there yourself.
 // Scope: write. Permission: instances:Update.
 func (s *InstancesService) OpenAppAdmin(ctx context.Context, instanceID string, opts ...RequestOption) (*InstanceApp, error) {
 	var out InstanceApp
 	if err := s.c.Do(ctx, "POST", instanceAppPath(instanceID)+"/open-admin", nil, nil, &out, opts...); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// AddAppSubnetRules adds the subnet rules a one-click app in a VPC subnet
+// still needs: POST /instances/{instance_id}/app/subnet-rules.
+//
+// Pantech never changes a subnet's firewall rules by itself, because a subnet
+// rule admits traffic to every server in the subnet, not only this one.
+// Review InstanceApp.RequiredSubnetRules (GetApp) first, then call this with
+// AcknowledgeSubnetWide true to confirm that effect; false is refused with
+// 422 SUBNET_WIDE_ACKNOWLEDGEMENT_REQUIRED. The missing rules are added as
+// allow ingress rules at their suggested numbers; rules the subnet already
+// admits are left alone, so calling it again adds nothing. Your own rules are
+// never changed, and a deny rule of yours with a lower number still wins. The
+// rules it adds are listed in InstanceApp.AddedSubnetRuleIDs, take a few
+// seconds to apply and are removed when the instance is deleted. To keep the
+// other servers closed instead, put the app in a subnet of its own or add
+// narrower rules with FirewallRules.Create.
+//
+// Errors: 409 APP_NOT_IN_VPC (outside a VPC the instance's own firewall
+// already carries the app's ports), 409 APP_SERVER_NOT_ACTIVE, 409
+// FIREWALL_RULES_NOT_SUPPORTED, 422 RULE_NUMBER_TAKEN (rules taken at the
+// same moment twice in a row: call again), 404 INSTANCE_APP_NOT_FOUND.
+// Scope: write. Permission: instances:Update on the instance and
+// networks:Create.
+func (s *InstancesService) AddAppSubnetRules(ctx context.Context, instanceID string, req AddAppSubnetRulesRequest, opts ...RequestOption) (*InstanceApp, error) {
+	var out InstanceApp
+	if err := s.c.Do(ctx, "POST", instanceAppPath(instanceID)+"/subnet-rules", nil, &req, &out, opts...); err != nil {
 		return nil, err
 	}
 	return &out, nil

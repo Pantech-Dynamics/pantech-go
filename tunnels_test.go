@@ -163,3 +163,11 @@ func TestTunnelSummaryAndErrors(t *testing.T) {
 		t.Fatalf("not found: %v", err)
 	}
 }
+
+func TestTunnelVerifyDomainTakenElsewhere(t *testing.T) {
+	rec := newRecorder(t, status(409, `{"title":"Conflict","code":"TUNNEL_DOMAIN_TAKEN","detail":"The host name is verified on another tunnel."}`))
+	c := newTestClientAt(t, rec.srv.URL)
+	if _, err := c.Tunnels.VerifyDomain(context.Background(), "tun_1", "tud_1"); !IsCode(err, CodeTunnelDomainTaken) {
+		t.Fatalf("verify: %v", err)
+	}
+}

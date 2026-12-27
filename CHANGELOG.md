@@ -57,6 +57,16 @@ publishes a GitHub release with that section as its notes.
   `CodeTunnelCredentialReplayed`, `CodeLoadBalancerSecurityNotEnabled`, `CodeEngineFeatureUnsupported`,
   `CodeNothingToPrice` and the rest; see errors.go), including the load balancer field codes `INVALID_NAME`,
   `INVALID_ALGORITHM`, `INVALID_PORT`, `INVALID_CIDR`, `TOO_MANY_CIDRS` and `IPV6_NOT_SUPPORTED`.
+- One-click apps in a VPC subnet: `Instances.AddAppSubnetRules` (`AddAppSubnetRulesRequest.AcknowledgeSubnetWide`,
+  always sent, must be true) adds the subnet rules an app still needs, after you confirm that a subnet rule admits
+  traffic to every server in the subnet. Pantech never changes subnet rules by itself. `InstanceApp` gains
+  `SubnetID`, `SubnetAccess` (constants `AppSubnetAccess*`), `RequiredSubnetRules` (`InstanceAppSubnetRule`) and
+  `AddedSubnetRuleIDs`; problem codes `CodeSubnetWideAcknowledgementRequired`, `CodeAppNotInVPC`,
+  `CodeAppServerNotActive`, `CodeFirewallRulesNotSupported` and `CodeRuleNumberTaken`. `Instances.Delete` documents
+  that a VPC app server with a static IP returns the address release first and is deleted about a minute later.
+- `Tunnels.VerifyDomain` documents 409 `TUNNEL_DOMAIN_TAKEN` (the name is verified on another tunnel), and
+  `CreatedTunnelCredential.LoginCommand` never carries a credential secret: it reads it from
+  `PANTECH_TUNNEL_CREDENTIAL` on standard input (it is still hidden when printed).
 
 ### Changed
 

@@ -66,6 +66,7 @@ var operationMethods = map[string]any{
 	"getInstanceApp":                    (*InstancesService).GetApp,
 	"revealInstanceAppCredentials":      (*InstancesService).RevealAppCredentials,
 	"openInstanceAppAdmin":              (*InstancesService).OpenAppAdmin,
+	"addInstanceAppSubnetRules":         (*InstancesService).AddAppSubnetRules,
 	"getRateCard":                       (*CatalogService).GetRateCard,
 	"setLoadBalancerSecurity":           (*LoadBalancersService).SetSecurity,
 	"listLoadBalancerWafEvents":         (*LoadBalancersService).ListWAFEvents,

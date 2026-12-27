@@ -6833,7 +6833,10 @@ type AppSettings struct {
 	// server or CI rather than your own machine.
 	AdminAccessCIDR *string `json:"admin_access_cidr,omitempty"`
 	// In a VPC subnet only: give the instance a static NAT public address
-	// once it runs, with subnet rules for the app's ports.
+	// once it runs (billed as a static IP). The address opens nothing by
+	// itself: Pantech never changes subnet rules, so add the rules
+	// InstanceApp.RequiredSubnetRules lists yourself or with
+	// Instances.AddAppSubnetRules.
 	PublicIP *bool `json:"public_ip,omitempty"`
 }
 
@@ -6860,16 +6863,76 @@ type InstanceApp struct {
 	AdminAccessCIDR *string `json:"admin_access_cidr"`
 	// The admin page answers everyone (always true for `preseeded` apps).
 	AdminOpen bool `json:"admin_open"`
-	// Pantech created and manages the firewall rules for this app.
+	// Pantech created and manages this instance's own firewall for the app.
+	// Always false in a VPC subnet, whose rules are yours.
 	FirewallManaged bool `json:"firewall_managed"`
 	// In a VPC with PublicIP: `pending` until the instance runs, then
-	// `requested`; `failed` if it could not be made. One of: none, pending,
-	// requested, failed.
+	// `requested` once the static NAT address is asked for; `failed` if it
+	// could not be done (add an address yourself). `none` otherwise. The
+	// address opens nothing by itself: see RequiredSubnetRules. One of:
+	// none, pending, requested, failed.
 	PublicIPState  string            `json:"public_ip_state"`
 	Ports          []InstanceAppPort `json:"ports"`
 	InstallMinutes int               `json:"install_minutes"`
 	DocsURL        *string           `json:"docs_url"`
 	InstanceState  *string           `json:"instance_state"`
+	// The VPC subnet the instance is in; nil outside a VPC.
+	SubnetID *string `json:"subnet_id"`
+	// VPC only: AppSubnetAccessConfiguredByCustomer when the subnet already
+	// admits every rule in RequiredSubnetRules, AppSubnetAccessNotConfigured
+	// otherwise (or when the subnet's rules could not be read). Pantech never
+	// changes subnet rules by itself. Nil outside a VPC.
+	SubnetAccess *string `json:"subnet_access"`
+	// VPC only: the ingress rules the app needs on its subnet. A subnet rule
+	// admits traffic to every server in the subnet, not only this one. Add
+	// the missing ones yourself (FirewallRules.Create) or with
+	// Instances.AddAppSubnetRules. Nil outside a VPC.
+	RequiredSubnetRules []InstanceAppSubnetRule `json:"required_subnet_rules"`
+	// The subnet rules Pantech added at your request with
+	// Instances.AddAppSubnetRules; they are removed when the instance is
+	// deleted. Empty when none.
+	AddedSubnetRuleIDs []string `json:"added_subnet_rule_ids"`
+}
+
+// App subnet access states (InstanceApp.SubnetAccess).
+const (
+	// Some rule in InstanceApp.RequiredSubnetRules is not in place yet, or
+	// the subnet's rules could not be read.
+	AppSubnetAccessNotConfigured = "not_configured"
+	// The subnet already admits every rule the app needs.
+	AppSubnetAccessConfiguredByCustomer = "configured_by_customer"
+)
+
+// InstanceAppSubnetRule is an ingress rule a one-click app in a VPC subnet
+// needs on its subnet. Such a rule admits traffic to every server in the
+// subnet.
+type InstanceAppSubnetRule struct {
+	// A suggested free rule number (from 5000); nil when the subnet already
+	// admits this rule.
+	Number *int `json:"number"`
+	// One of: ingress.
+	Direction string `json:"direction"`
+	// One of: tcp.
+	Protocol  string `json:"protocol"`
+	PortStart int    `json:"port_start"`
+	PortEnd   int    `json:"port_end"`
+	// The CIDR the rule admits: `0.0.0.0/0` or your address.
+	Source string `json:"source"`
+	// One of: allow.
+	Action string `json:"action"`
+	// What the port is for, such as `SSH` or `Web`.
+	Purpose string `json:"purpose"`
+	// The subnet already admits this traffic: an allow rule covers it and no
+	// lower-numbered deny rule takes any of its source first.
+	Present bool `json:"present"`
+}
+
+// AddAppSubnetRulesRequest is the body of Instances.AddAppSubnetRules.
+type AddAppSubnetRulesRequest struct {
+	// Must be true: you confirm the rules admit traffic to every server in
+	// the subnet, not only the app's. Always sent; false is refused with 422
+	// SUBNET_WIDE_ACKNOWLEDGEMENT_REQUIRED.
+	AcknowledgeSubnetWide bool `json:"acknowledge_subnet_wide"`
 }
 
 // InstanceAppPort is a firewall rule Pantech made for an app.
@@ -7071,7 +7134,11 @@ type CreatedTunnelCredential struct {
 	// `XXXXX-XXXXX`, shown only here and valid 15 minutes; nil without
 	// Enrollment.
 	EnrollmentCode *string `json:"enrollment_code"`
-	// The command that signs the client in with this credential.
+	// A command that logs a machine in. With Enrollment it carries the
+	// one-time code. For a secret it never carries the secret: it reads it
+	// from the PANTECH_TUNNEL_CREDENTIAL environment variable and pipes it to
+	// `pantech-tunnel login --credential -`, so the secret stays out of shell
+	// history and the process list. String still hides it.
 	LoginCommand string `json:"login_command"`
 }
 

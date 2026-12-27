@@ -13127,7 +13127,9 @@ paths:
         - Instances
       summary: Open an app's admin page to everyone
       description: |-
-        For a `first_visitor` app (it makes whoever opens it first its administrator), its admin page answers only the address you created it from (`admin_access_cidr`). Once you have made your own account in it, call this to open the page to everyone: Pantech changes the instance's own firewall (or, in a VPC, adds a rule to its subnet). SSH stays limited to your address.
+        For a `first_visitor` app (it makes whoever opens it first its administrator), its admin page answers only the address you created it from (`admin_access_cidr`). Once you have made your own account in it, call this to open the page to everyone: Pantech changes the instance's own firewall. SSH stays limited to your address.
+
+        In a VPC subnet Pantech changes no subnet rule, because a subnet rule applies to every server in the subnet. The call records that the admin page is open, so `required_subnet_rules` now lists the admin port from `0.0.0.0/0`; add that rule yourself or with `POST /public/v1/instances/{instance_id}/app/subnet-rules`.
 
         Refused with `APP_FIREWALL_NOT_MANAGED` when the instance uses a firewall you chose: open the port there yourself.
 
@@ -13184,6 +13186,122 @@ paths:
           description: |-
             `APP_ADMIN_ALREADY_OPEN`: the admin page already answers everyone, or the app never limits it.
             `APP_FIREWALL_NOT_MANAGED`: the instance uses a firewall you chose; open the app's port in it yourself.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          $ref: "#/components/responses/QuotaUnavailable"
+  /public/v1/instances/{instance_id}/app/subnet-rules:
+    post:
+      tags:
+        - Instances
+      summary: Add the subnet rules an app needs
+      description: |-
+        For an app instance in a VPC subnet. Pantech never changes a subnet's firewall rules by itself: a subnet rule admits traffic to **every server in the subnet**, not only this one. `GET /public/v1/instances/{instance_id}/app` lists the rules the app needs in `required_subnet_rules`, each with `present` (the subnet already admits it) and a suggested free `number`, and `subnet_access` says whether they are all in place.
+
+        This call adds the missing rules, as `allow` ingress rules at the suggested numbers, only when you send `{"acknowledge_subnet_wide": true}` to confirm you understand the effect on the other servers in the subnet. Rules the subnet already admits are left alone, so calling it again adds nothing. A deny rule of yours with a lower number still takes precedence; Pantech never changes your own rules. The rules it adds are listed in `added_subnet_rule_ids` and removed when the instance is deleted.
+
+        If you would rather keep other servers closed, put the app in a subnet of its own, or add narrower rules yourself with `POST /public/v1/subnets/{subnet_id}/firewall-rules`.
+
+        **Scope:** `write`. **Permission:** `instances:Update` on the instance and `networks:Create`.
+      operationId: addInstanceAppSubnetRules
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 542
+      parameters:
+        - name: instance_id
+          in: path
+          required: true
+          description: "The instance's id."
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [acknowledge_subnet_wide]
+              properties:
+                acknowledge_subnet_wide:
+                  type: boolean
+                  description: "Must be `true`: you confirm the rules admit traffic to every server in the subnet."
+            examples:
+              acknowledge:
+                summary: Add the missing rules
+                value:
+                  acknowledge_subnet_wide: true
+      responses:
+        200:
+          description: "The instance's app, with `subnet_access` and `added_subnet_rule_ids` updated. The rules take a few seconds to apply."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceApp"
+        400:
+          description: |-
+            `INVALID_REQUEST_BODY`: the body is not one JSON object.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `FORBIDDEN`: you need `instances:Update` on the instance and `networks:Create`, and a key with `write` scope. `APPS_NOT_ENABLED`: one-click apps are not enabled for your organization.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `INSTANCE_APP_NOT_FOUND`: the instance was not created with a one-click app, or is not in your organization. Check the id.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        409:
+          description: |-
+            `APP_NOT_IN_VPC`: the instance is not in a VPC subnet; its own firewall already carries the app's ports.
+            `APP_SERVER_NOT_ACTIVE`: the instance is being deleted, failed or no longer exists.
+            `FIREWALL_RULES_NOT_SUPPORTED`: the subnet does not take firewall rules.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        413:
+          description: "`REQUEST_TOO_LARGE`: the body is larger than 64 KiB."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        422:
+          description: |-
+            `SUBNET_WIDE_ACKNOWLEDGEMENT_REQUIRED` (field `acknowledge_subnet_wide`): send `true` once you have reviewed `required_subnet_rules`. `UNKNOWN_FIELD`: the body has a field this endpoint does not take. `RULE_NUMBER_TAKEN` (field `number`): other rules took the suggested numbers at the same moment twice in a row; call again.
           content:
             "application/problem+json":
               schema:
@@ -13524,6 +13642,8 @@ paths:
       summary: Delete an instance
       description: |-
         Deletes the instance and its root disk; this cannot be undone. Attached volumes are detached and kept, not deleted. Release its public IP and delete port forwarding rules that point at it first.
+
+        A one-click app instance is the exception for the address Pantech attached for it in a VPC (`app_settings.public_ip`): the call releases that address first and returns its operation, with `resource_id` the instance, and the instance is deleted automatically about a minute later. Everything else Pantech created for the app (its own firewall and any subnet rules added with `POST /public/v1/instances/{instance_id}/app/subnet-rules`) is removed once the instance is gone. Resources of your own are never removed.
 
         Returns `202 Accepted` with an `operation_id` (also in the `Location` header). The change happens in the background: poll `GET /public/v1/operations/{operation_id}`, or stream `/events`, until `status` is `succeeded` or `failed`; a failed operation carries a stable `failure.code` and a readable `failure.reason`.
 
@@ -37280,6 +37400,7 @@ paths:
         409:
           description: |-
             `TUNNEL_DOMAIN_NOT_VERIFIED`: a record was not found yet; `errors` names `cname` and/or `txt`.
+            `TUNNEL_DOMAIN_TAKEN`: the host name is verified on another tunnel, so this domain cannot serve it. Remove this domain, or remove the name from the other tunnel first.
           content:
             "application/problem+json":
               schema:
@@ -37364,7 +37485,7 @@ paths:
         - Tunnels
       summary: Create a tunnel credential
       description: |-
-        Creates a credential that reaches every tunnel of the organization and nothing else. With `enrollment: true` the answer carries a one-time login code (`pantech-tunnel login --code …`, valid 15 minutes) instead of the secret; otherwise `secret` (`ptc_…`). Either is shown only in this answer, which is never cached.
+        Creates a credential that reaches every tunnel of the organization and nothing else. With `enrollment: true` the answer carries a one-time login code (`pantech-tunnel login --code …`, valid 15 minutes) instead of the secret; otherwise `secret` (`ptc_…`). Either is shown only in this answer, which is never cached. `login_command` never contains the secret: keep it in a secret store and pass it on standard input.
 
         **Idempotency:** a retry with the same `Idempotency-Key` is refused with `TUNNEL_CREDENTIAL_REPLAYED`, never answered with the secret again: list your credentials and revoke one that was never received.
 
@@ -37916,7 +38037,7 @@ components:
         revoked_at: {type: [string, "null"], format: date-time}
         secret: {type: [string, "null"], description: "`ptc_…`, shown only here."}
         enrollment_code: {type: [string, "null"], description: "`XXXXX-XXXXX`, shown only here, valid 15 minutes."}
-        login_command: {type: string}
+        login_command: {type: string, description: "A command that logs this machine in. For an enrollment it carries the one-time code. For a secret it never carries the secret: it reads it from the `PANTECH_TUNNEL_CREDENTIAL` environment variable and pipes it to `pantech-tunnel login --credential -`, so the secret stays out of shell history and the process list. Set the variable from your secret store first.", examples: ["printf '%s' \"$PANTECH_TUNNEL_CREDENTIAL\" | pantech-tunnel login --credential -", "pantech-tunnel login --code 7KQ2M-XW4PA"]}
     TunnelEdge:
       type: object
       additionalProperties: false
@@ -43573,7 +43694,7 @@ components:
           description: "In a VPC subnet only: give the instance a static NAT public address once it runs, and add subnet rules for the app's ports. The address is billed as a static IP. Outside a VPC it is refused with `APP_PUBLIC_IP_NOT_IN_VPC` (every instance there has a public address)."
     InstanceApp:
       type: object
-      required: [instance_id, app_slug, app_name, app_version, admin_mode, admin_username, admin_email, domain, url, password_available, password_shown, admin_access_cidr, admin_open, firewall_managed, public_ip_state, ports, install_minutes, docs_url, instance_state]
+      required: [instance_id, app_slug, app_name, app_version, admin_mode, admin_username, admin_email, domain, url, password_available, password_shown, admin_access_cidr, admin_open, firewall_managed, public_ip_state, ports, install_minutes, docs_url, instance_state, subnet_id, subnet_access, required_subnet_rules, added_subnet_rule_ids]
       properties:
         instance_id:
           type: string
@@ -43609,11 +43730,11 @@ components:
           description: "The admin page answers everyone (always true for `preseeded` apps)."
         firewall_managed:
           type: boolean
-          description: "Pantech created and manages the firewall rules for this app."
+          description: "Pantech created and manages this instance's own firewall for the app. Always false in a VPC subnet, whose rules are yours."
         public_ip_state:
           type: string
           enum: [none, pending, requested, failed]
-          description: "In a VPC with `public_ip`: `pending` until the instance runs, then `requested`; `failed` if it could not be done (add them yourself). `none` otherwise."
+          description: "In a VPC with `public_ip`: `pending` until the instance runs, then `requested` once the static NAT address is asked for; `failed` if it could not be done (add an address yourself). `none` otherwise. The address opens nothing by itself: see `required_subnet_rules`."
         ports:
           type: array
           items:
@@ -43633,6 +43754,52 @@ components:
           type: [string, "null"]
         instance_state:
           type: [string, "null"]
+        subnet_id:
+          type: [string, "null"]
+          description: "The VPC subnet the instance is in; null outside a VPC."
+        subnet_access:
+          type: [string, "null"]
+          enum: [not_configured, configured_by_customer, null]
+          description: "VPC only. `configured_by_customer` when the subnet already admits every rule in `required_subnet_rules`; `not_configured` otherwise (or when the subnet's rules could not be read). Pantech never changes subnet rules by itself. Null outside a VPC."
+        required_subnet_rules:
+          type: [array, "null"]
+          description: "VPC only: the ingress rules the app needs on its subnet. A subnet rule admits traffic to every server in the subnet. Null outside a VPC."
+          items:
+            $ref: "#/components/schemas/InstanceAppSubnetRule"
+        added_subnet_rule_ids:
+          type: array
+          items:
+            type: string
+          description: "Subnet rules Pantech added at your request with `POST /public/v1/instances/{instance_id}/app/subnet-rules`; they are removed when the instance is deleted. Empty when none."
+    InstanceAppSubnetRule:
+      type: object
+      required: [number, direction, protocol, port_start, port_end, source, action, purpose, present]
+      properties:
+        number:
+          type: [integer, "null"]
+          description: "A suggested free rule number (from 5000), null when the subnet already admits this rule."
+        direction:
+          type: string
+          enum: [ingress]
+        protocol:
+          type: string
+          enum: [tcp]
+        port_start:
+          type: integer
+        port_end:
+          type: integer
+        source:
+          type: string
+          description: "The CIDR the rule admits: `0.0.0.0/0` or your address."
+        action:
+          type: string
+          enum: [allow]
+        purpose:
+          type: string
+          description: "What the port is for, e.g. `SSH` or `Web`."
+        present:
+          type: boolean
+          description: "The subnet already admits this traffic: an allow rule covers it and no lower-numbered deny rule takes any of its source first."
     AppCredentials:
       type: object
       required: [username, password, url]

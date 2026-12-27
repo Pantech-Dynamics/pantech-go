@@ -139,7 +139,9 @@ func (s *TunnelsService) RemoveDomain(ctx context.Context, tunnelID, domainID st
 // hours). Records not
 // found yet are 409 TUNNEL_DOMAIN_NOT_VERIFIED, with Found false on each
 // missing record when you get the domain again; DNS changes can take a few
-// minutes to be seen.
+// minutes to be seen. 409 TUNNEL_DOMAIN_TAKEN means the host name is
+// verified on another tunnel, so this domain cannot serve it: remove this
+// domain, or remove the name from the other tunnel first.
 // Scope: write.
 func (s *TunnelsService) VerifyDomain(ctx context.Context, tunnelID, domainID string, opts ...RequestOption) (*TunnelCustomDomain, error) {
 	var out TunnelCustomDomain

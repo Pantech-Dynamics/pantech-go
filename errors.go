@@ -524,6 +524,22 @@ const (
 	CodeAppAdminAlreadyOpen = "APP_ADMIN_ALREADY_OPEN"
 	// The instance uses a firewall you chose: open the port there (409).
 	CodeAppFirewallNotManaged = "APP_FIREWALL_NOT_MANAGED"
+	// Instances.AddAppSubnetRules was called without AcknowledgeSubnetWide
+	// true: review InstanceApp.RequiredSubnetRules, then confirm (422, field
+	// acknowledge_subnet_wide).
+	CodeSubnetWideAcknowledgementRequired = "SUBNET_WIDE_ACKNOWLEDGEMENT_REQUIRED"
+	// The instance is not in a VPC subnet; its own firewall already carries
+	// the app's ports (409).
+	CodeAppNotInVPC = "APP_NOT_IN_VPC"
+	// The instance is being deleted, failed or no longer exists (409).
+	CodeAppServerNotActive = "APP_SERVER_NOT_ACTIVE"
+	// The subnet does not take firewall rules (409). Also returned by
+	// FirewallRules on a subnet outside a VPC.
+	CodeFirewallRulesNotSupported = "FIREWALL_RULES_NOT_SUPPORTED"
+	// Another rule took the rule number. From Instances.AddAppSubnetRules
+	// (422, field number) it means other rules took the suggested numbers at
+	// the same moment twice in a row: call again.
+	CodeRuleNumberTaken = "RULE_NUMBER_TAKEN"
 	// AI app access is turned off for the organization (403).
 	CodeAIAppsDisabled = "AI_APPS_DISABLED"
 )
@@ -548,7 +564,8 @@ const (
 	CodeTunnelTakenDown          = "TUNNEL_TAKEN_DOWN"
 	CodeTunnelDomainNotFound     = "TUNNEL_DOMAIN_NOT_FOUND"
 	CodeTunnelDomainLimitReached = "TUNNEL_DOMAIN_LIMIT_REACHED"
-	// Another tunnel already serves this host name (409).
+	// Another tunnel holds this host name verified: refused when adding the
+	// domain, or when verifying it (409).
 	CodeTunnelDomainTaken = "TUNNEL_DOMAIN_TAKEN"
 	// The host name is not a valid public domain name (422).
 	CodeTunnelDomainInvalid = "TUNNEL_DOMAIN_INVALID"
