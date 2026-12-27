@@ -74,7 +74,7 @@ c, err := pantech.NewClient(
 |---|---|
 | `WithAPIKey(key)` | The `PAN_…` key. Default: `$PANTECH_API_KEY`. |
 | `WithBaseURL(url)` | Base URL including `/public/v1`. Default: `$PANTECH_API_URL`, then production. |
-| `WithHTTPClient(h)` | Your `*http.Client`. Its `Timeout` bounds each attempt (default 90 s). |
+| `WithHTTPClient(h)` | Your `*http.Client`. Its `Timeout` bounds each attempt (default 90 s). Redirects are never followed, whatever its `CheckRedirect` says (the SDK uses a copy): a `3xx` returns an error wrapping `ErrRedirect`, so the API key never reaches another address. |
 | `WithUserAgent(ua)` | Replaces the `pantech-go/<version>` User-Agent. |
 | `WithMaxRetries(n)` | Retries after the first try. Default 3; 0 turns them off. |
 | `WithHeader(k, v)` | A header on every request. |

@@ -7,6 +7,10 @@ publishes a GitHub release with that section as its notes.
 
 ## Unreleased
 
+- Security: redirects are never followed, even with a client from `WithHTTPClient` that would (a copy is used, so
+  the caller's client is unchanged): a `3xx` answer returns an error wrapping the new `ErrRedirect`, so the API key
+  is never sent to another address. Responses stay capped at 32 MiB, as before.
+
 ## v0.17.0 — 2026-12-27
 
 ### Added

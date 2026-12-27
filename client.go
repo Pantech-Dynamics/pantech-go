@@ -183,6 +183,12 @@ func NewClient(opts ...Option) (*Client, error) {
 	if s.http == nil {
 		s.http = &http.Client{Timeout: defaultTimeout}
 	}
+	// Redirects are never followed, whatever the given client would do: the
+	// API sends none, and following one could carry the request, and its
+	// key, to another address. A copy, so the caller's client is unchanged.
+	hc := *s.http
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	s.http = &hc
 
 	c := &Client{
 		baseURL:      strings.TrimRight(s.baseURL, "/"),
@@ -345,6 +351,9 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 		if err == nil && res.status >= 200 && res.status < 300 {
 			return decodeBody(res.body, out)
 		}
+		if err == nil && res.status >= 300 && res.status < 400 {
+			return fmt.Errorf("pantech: %s %s: HTTP %d: %w", method, path, res.status, ErrRedirect)
+		}
 		var status int
 		var retryAfter time.Duration
 		if err == nil {
@@ -421,6 +430,11 @@ func (c *Client) newRequest(ctx context.Context, method, target string, payload 
 	}
 	return req, nil
 }
+
+// ErrRedirect is returned (wrapped) when the API answers with a redirect.
+// The SDK never follows one, so the API key is never sent to another
+// address: check that the base URL is the API's own https://…/public/v1.
+var ErrRedirect = errors.New("the API answered with a redirect, which the SDK never follows so that the API key is never sent to another address; check that the base URL is the API's own address")
 
 var errTooLarge = fmt.Errorf("pantech: the response is larger than %d bytes", maxResponseBytes)
 
