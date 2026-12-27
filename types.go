@@ -4791,10 +4791,11 @@ type IAMAction struct {
 	// Only owners and admins may hold the action, such as
 	// `members:ReadSignIns`.
 	ManagersOnly bool `json:"managers_only,omitempty"`
-	// The action deletes, overwrites or takes something away (a delete,
-	// rebuilding or restoring an instance, revoking a credential, removing a
-	// domain). A standard key's `write` scope covers it; an AI app's key also
-	// needs the `delete` scope, or it is answered 403 INSUFFICIENT_SCOPE.
+	// The action erases data or cannot be undone: every delete, and actions
+	// such as `instances:Rebuild`, `certificates:Export` or
+	// `tunnels:RevokeCredential`. An AI app's key also needs the `delete`
+	// scope for it (403 INSUFFICIENT_SCOPE otherwise), and the managed policy
+	// `pol_pantech_deny_delete` denies it.
 	Destructive bool `json:"destructive"`
 }
 
@@ -6763,9 +6764,11 @@ type AppSettings struct {
 	// at, at most 253 characters (422 APP_DOMAIN_NOT_SUPPORTED otherwise).
 	Domain *string `json:"domain,omitempty"`
 	// The public IPv4 address, or a /16 to /32 range, that a `first_visitor`
-	// app's admin page and SSH answer until it is opened. Required for those
-	// apps (422 APP_ADMIN_ACCESS_REQUIRED): use your own address, so nobody
-	// else can claim the admin account first.
+	// app's admin page and SSH answer until it is opened, so nobody else can
+	// claim the admin account first. Left out, the address the request comes
+	// from is used; when that is unknown or private the create is refused
+	// (APP_ADMIN_ACCESS_REQUIRED). Set it explicitly when calling from a
+	// server or CI rather than your own machine.
 	AdminAccessCIDR *string `json:"admin_access_cidr,omitempty"`
 	// In a VPC subnet only: give the instance a static NAT public address
 	// once it runs, with subnet rules for the app's ports.

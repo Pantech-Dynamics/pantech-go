@@ -405,7 +405,11 @@ const (
 	CodeProposalNotApprovable = "PROPOSAL_NOT_APPROVABLE"
 )
 
-// Problem codes of custom images and user data. Branch on them with IsCode.
+// Problem codes of custom images and user data. Branch on them with IsCode;
+// those of a create or rebuild request's fields (user_data, image_id,
+// plan_slug) come as the code of a 422 VALIDATION_FAILED field error: check
+// them with Error.HasField, e.g. e.HasField("user_data",
+// CodeUserDataTooLarge).
 const (
 	// Custom images are not enabled for the organization: contact support to
 	// request access (403).
@@ -437,6 +441,9 @@ const (
 	CodeImageSourceNotReady = "IMAGE_SOURCE_NOT_READY"
 	// The image is still being made and cannot be deleted yet (409).
 	CodeImageStillCreating = "IMAGE_STILL_CREATING"
+	// The custom image named by image_id is still being made, or it failed:
+	// launch from it once its Status is `available` (409).
+	CodeImageNotAvailable = "IMAGE_NOT_AVAILABLE"
 	// Send image_slug or image_id, not both (422).
 	CodeImageReferenceConflict = "IMAGE_REFERENCE_CONFLICT"
 	// The custom image was made in another region (422).
@@ -468,7 +475,10 @@ const (
 	CodeEngineFeatureUnsupported = "ENGINE_FEATURE_UNSUPPORTED"
 )
 
-// Problem codes of one-click apps.
+// Problem codes of one-click apps. Those about app_slug and app_settings in
+// a create request come as the code of a 422 VALIDATION_FAILED field error
+// (Error.HasField), such as HasField("app_settings.admin_email",
+// CodeAppAdminEmailRequired).
 const (
 	// One-click apps are not enabled for the organization: contact support
 	// to request access (403).
@@ -500,8 +510,9 @@ const (
 	// app_settings.admin_access_cidr must be a public IPv4 address or a /16
 	// to /32 range (422).
 	CodeInvalidAppAdminAccessCIDR = "INVALID_APP_ADMIN_ACCESS_CIDR"
-	// The app's admin page is claimed by its first visitor, so
-	// app_settings.admin_access_cidr is required (422).
+	// The app's admin page is claimed by its first visitor and the caller's
+	// public address could not be determined: send
+	// app_settings.admin_access_cidr (422).
 	CodeAppAdminAccessRequired = "APP_ADMIN_ACCESS_REQUIRED"
 	// The generated password was already shown, or expired after 7 days:
 	// reset it inside the app (410).

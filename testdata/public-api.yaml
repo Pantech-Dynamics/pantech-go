@@ -13363,8 +13363,11 @@ paths:
                 $ref: "#/components/schemas/Problem"
         403:
           description: |-
-            `FORBIDDEN`: the key's member or its scope is not allowed to do this.
-            `APPS_NOT_ENABLED`: `app_slug` was sent, but one-click apps are not enabled for your organization yet. Contact support to request access.
+            `INSUFFICIENT_SCOPE`: the API key lacks the scope this endpoint needs. Use a key with that scope.
+            `FORBIDDEN`: the member who created the key may not do this in the organization. Use a key created by an owner or admin.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off. An owner can turn it on in the console under Organization › AI apps.
+            `CUSTOM_IMAGES_NOT_ENABLED`: `image_id` names a custom image (`cimg_…`), but custom images are not enabled for your organization yet. Contact support to request access, or launch from a catalogue image.
+            `APPS_NOT_ENABLED`: `app_slug` was sent, but one-click apps are not enabled for your organization yet. Contact support to request access, or create the instance without `app_slug`.
           content:
             "application/problem+json":
               schema:
@@ -13372,6 +13375,8 @@ paths:
         404:
           description: |-
             `RESOURCE_NOT_FOUND`: `ssh_key_id` is not one of your SSH keys. Check it with `GET /public/v1/ssh-keys`.
+            `IMAGE_NOT_FOUND`: `image_id` is not a custom image of your organization. Check it with `GET /public/v1/images?visibility=private`.
+            `APP_NOT_FOUND`: no app with the `app_slug` you sent is available. Pick one from `GET /public/v1/apps`.
           content:
             "application/problem+json":
               schema:
@@ -13387,6 +13392,7 @@ paths:
             `ADDRESS_ROTATION_UNAVAILABLE`: `address_rotation` was set, but dynamic IPs are not available for this plan, image or location right now. Nothing was charged.
             `ADDRESS_ROTATION_NO_ADDRESS`: `address_rotation` was set, but no dynamic IP is free in this location right now. Nothing was charged; retry later, or leave out `address_rotation`.
             `CONCURRENT_UPDATE`: the resource changed while this request was being processed. Retry the request; if it repeats, read the resource first.
+            `IMAGE_NOT_AVAILABLE`: the custom image named by `image_id` is still being created, or it failed. Launch from it once its `status` is `available`.
           content:
             "application/problem+json":
               schema:
@@ -13400,22 +13406,21 @@ paths:
                 $ref: "#/components/schemas/Problem"
         422:
           description: |-
-            `USER_DATA_TOO_LARGE` / `USER_DATA_UNRECOGNISED` / `USER_DATA_INVALID` / `USER_DATA_NOT_SUPPORTED_FOR_IMAGE` / `USER_DATA_UNAVAILABLE`: `user_data` was refused; the message says why, never what it held.
-            `IMAGE_REFERENCE_CONFLICT`: send `image_slug` or `image_id`, not both.
-            `IMAGE_NOT_IN_REGION`: the custom image was made in another region.
-            `PLAN_TOO_SMALL_FOR_IMAGE`: the plan's disk is smaller than the image's `min_disk_gb`.
-            `APP_NOT_FOUND`: `app_slug` is not an app from `GET /public/v1/apps`.
-            `APP_USER_DATA_CONFLICT`: `user_data` cannot be sent with `app_slug`; the app installs itself at first boot.
-            `APP_IMAGE_MISMATCH`: the app installs only on its own image: leave out `image_slug` (or send the app's `image_slug`), `image_id` and `encrypted: true`.
-            `APP_PLAN_TOO_SMALL`: the plan is below the app's minimums. Pick the app's `min_plan_slug` or a bigger plan.
-            `APP_PUBLIC_IP_NOT_IN_VPC`: `app_settings.public_ip` applies only to an instance in a VPC subnet.
-            `APP_ADMIN_EMAIL_REQUIRED`: this app needs `app_settings.admin_email`.
-            `INVALID_APP_ADMIN_EMAIL`: `app_settings.admin_email` is not a valid email address.
-            `INVALID_APP_DOMAIN`: `app_settings.domain` is not a valid host name.
-            `APP_DOMAIN_NOT_SUPPORTED`: this app does not take `app_settings.domain`.
-            `INVALID_APP_ADMIN_ACCESS_CIDR`: `app_settings.admin_access_cidr` must be a public IPv4 address or a /16 to /32 range.
-            `APP_ADMIN_ACCESS_REQUIRED`: this app's admin page is claimed by its first visitor, so `app_settings.admin_access_cidr` is required to keep it to your address until you open it.
             `VALIDATION_FAILED`: a field is invalid. Each entry of `errors` names the `field` and its `code`:
+            `user_data` `USER_DATA_TOO_LARGE`, `USER_DATA_UNRECOGNISED`, `USER_DATA_INVALID`, `USER_DATA_NOT_SUPPORTED_FOR_IMAGE` or `USER_DATA_UNAVAILABLE`: `user_data` was refused; `message` says why, never what it held.
+            `image_id` `IMAGE_REFERENCE_CONFLICT`: send `image_slug` or `image_id`, not both.
+            `image_id` `IMAGE_NOT_IN_REGION`: the custom image was made in another region. Create the instance in the image's region.
+            `plan_slug` `PLAN_TOO_SMALL_FOR_IMAGE` (disk): the plan's disk is smaller than the image's `min_disk_gb`. Pick a plan with at least that much disk.
+            `user_data` `APP_USER_DATA_CONFLICT`: `user_data` cannot be sent with `app_slug`, because the app's install script is the server's user data. Leave `user_data` out.
+            `image_slug` `APP_IMAGE_MISMATCH`: an app installs on its own image only (the app's `image_slug`), not on another image or an encrypted variant. Leave `image_slug` out, or send the app's image.
+            `plan_slug` `APP_PLAN_TOO_SMALL`: the plan is smaller than the app needs. Choose the app's `min_plan_slug` or a larger plan.
+            `app_settings.public_ip` `APP_PUBLIC_IP_NOT_IN_VPC`: `public_ip` applies only to an instance in a VPC subnet; outside a VPC every instance already has a public address. Leave it out, or send `subnet_id`.
+            `app_settings.admin_email` `APP_ADMIN_EMAIL_REQUIRED`: this app needs an admin email address. Send `app_settings.admin_email`.
+            `app_settings.admin_email` `INVALID_APP_ADMIN_EMAIL`: send a plain email address (letters, digits and `. _ % + -` before the `@`).
+            `app_settings.domain` `INVALID_APP_DOMAIN`: send a fully qualified host name, such as `app.example.com`.
+            `app_settings.domain` `APP_DOMAIN_NOT_SUPPORTED`: this app does not take a domain at install. Leave it out and set the domain in the app after install.
+            `app_settings.admin_access_cidr` `INVALID_APP_ADMIN_ACCESS_CIDR`: send a public IPv4 address or a range from `/16` to `/32`.
+            `app_settings.admin_access_cidr` `APP_ADMIN_ACCESS_REQUIRED`: this app's admin page opens only to your address until you open it to everyone, and your address could not be determined from the request. Send `app_settings.admin_access_cidr` with your public IPv4 address.
             `name` `REQUIRED` or `NAME_TOO_LONG`: send a name of 1 to 255 characters.
             `ssh_key_id` `REQUIRED`: no SSH key was sent for a Linux image. Send the id of one of your SSH keys (`GET /public/v1/ssh-keys`): Linux images have no password login.
             `admin_password` `REQUIRED`: a Windows image needs the `Administrator` password you choose.
@@ -13448,7 +13453,7 @@ paths:
             `BILLING_UNAVAILABLE`: billing is not answering right now. Wait a few seconds, then retry.
             `PROVISIONING_UNAVAILABLE`: the provisioning service is temporarily unavailable. Wait a few seconds, then retry with the same `Idempotency-Key`.
             `WINDOWS_UNAVAILABLE`: Windows instances are not available right now. Try again shortly.
-            `APPS_UNAVAILABLE`: one-click apps are not available right now. Try again shortly.
+            `APPS_UNAVAILABLE`: one-click apps cannot be installed right now. Nothing was ordered. Try again later, or create the instance without `app_slug`.
           content:
             "application/problem+json":
               schema:
@@ -51518,6 +51523,9 @@ components:
         managers_only:
           type: boolean
           description: Only owners and admins may hold the action (`members:ReadSignIns`). A policy can deny it to an admin but never grant it to a member.
+        destructive:
+          type: boolean
+          description: The action erases data or cannot be undone (every delete, and actions such as `instances:Rebuild`, `certificates:Export` or `tunnels:RevokeCredential`). An AI app's key also needs the `delete` scope for it, and `pol_pantech_deny_delete` denies it.
     IamActionList:
       type: object
       required:

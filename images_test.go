@@ -131,8 +131,9 @@ func TestInstanceCreateWithCustomImageAndUserData(t *testing.T) {
 func TestInstanceUserDataFieldsAndErrors(t *testing.T) {
 	rec := newRecorder(t,
 		ok(`{"id":"vm_1","user_data_present":true,"custom_image_id":"cimg_1"}`),
-		status(422, `{"title":"Invalid","code":"USER_DATA_TOO_LARGE","detail":"user_data is larger than 10 KiB."}`),
-		status(422, `{"title":"Invalid","code":"IMAGE_REFERENCE_CONFLICT","detail":"Send image_slug or image_id, not both."}`),
+		status(422, `{"title":"Invalid","code":"VALIDATION_FAILED","detail":"user_data: larger than 10 KiB.","errors":[{"field":"user_data","code":"USER_DATA_TOO_LARGE","message":"larger than 10 KiB"}]}`),
+		status(422, `{"title":"Invalid","code":"VALIDATION_FAILED","detail":"image_id: send image_slug or image_id, not both.","errors":[{"field":"image_id","code":"IMAGE_REFERENCE_CONFLICT","message":"send image_slug or image_id, not both"}]}`),
+		status(409, `{"title":"Conflict","code":"IMAGE_NOT_AVAILABLE","detail":"The custom image is still being created."}`),
 	)
 	c := newTestClientAt(t, rec.srv.URL)
 	ctx := context.Background()
@@ -141,13 +142,17 @@ func TestInstanceUserDataFieldsAndErrors(t *testing.T) {
 		t.Fatalf("instance %+v err %v", vm, err)
 	}
 	_, err = c.Instances.Rebuild(ctx, "vm_1", RebuildRequest{UserData: Ptr(strings.Repeat("a", 20000))})
-	if !IsCode(err, CodeUserDataTooLarge) {
+	if e, ok := AsError(err); !ok || !e.HasField("user_data", CodeUserDataTooLarge) {
 		t.Fatalf("rebuild: %v", err)
 	}
 	if strings.Contains(err.Error(), "aaaa") {
 		t.Fatal("the error echoed the user data")
 	}
-	if _, err := c.Instances.Create(ctx, CreateInstanceRequest{Name: "x", PlanSlug: "p", ImageSlug: "u", ImageID: Ptr("cimg_1")}); !IsCode(err, CodeImageReferenceConflict) {
+	_, err = c.Instances.Create(ctx, CreateInstanceRequest{Name: "x", PlanSlug: "p", ImageSlug: "u", ImageID: Ptr("cimg_1")})
+	if e, ok := AsError(err); !ok || !e.HasField("image_id", CodeImageReferenceConflict) {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := c.Instances.Create(ctx, CreateInstanceRequest{Name: "x", PlanSlug: "p", ImageID: Ptr("cimg_2")}); !IsCode(err, CodeImageNotAvailable) {
 		t.Fatalf("create: %v", err)
 	}
 }

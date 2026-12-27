@@ -39,7 +39,7 @@ func TestAppsListAndGet(t *testing.T) {
 
 func TestInstanceCreateWithApp(t *testing.T) {
 	rec := newRecorder(t, status(202, `{"id":"ord_1"}`),
-		status(422, `{"title":"Invalid","code":"APP_ADMIN_ACCESS_REQUIRED","detail":"admin_access_cidr is required."}`))
+		status(422, `{"title":"Invalid","code":"VALIDATION_FAILED","detail":"app_settings.admin_access_cidr: send your public IPv4 address.","errors":[{"field":"app_settings.admin_access_cidr","code":"APP_ADMIN_ACCESS_REQUIRED","message":"send your public IPv4 address"}]}`))
 	c := newTestClientAt(t, rec.srv.URL)
 	req := CreateInstanceRequest{Name: "blog", PlanSlug: "individual", SSHKeyID: "sshk_1", AppSlug: Ptr("wordpress"),
 		AppSettings: &AppSettings{AdminEmail: Ptr("me@example.com"), Domain: Ptr("blog.example.com")}}
@@ -53,7 +53,8 @@ func TestInstanceCreateWithApp(t *testing.T) {
 		settings["domain"] != "blog.example.com" || len(settings) != 2 {
 		t.Fatalf("body %s", rec.bodies[0])
 	}
-	if _, err := c.Instances.Create(context.Background(), req); !IsCode(err, CodeAppAdminAccessRequired) {
+	_, err := c.Instances.Create(context.Background(), req)
+	if e, ok := AsError(err); !ok || !e.HasField("app_settings.admin_access_cidr", CodeAppAdminAccessRequired) {
 		t.Fatalf("err %v", err)
 	}
 }

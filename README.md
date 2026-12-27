@@ -737,12 +737,17 @@ fetching secrets at boot from a secret store over writing them into user data. `
 images. A stored image is billed per GiB-month at the snapshot rate until you delete it with
 `Images.Delete` (servers already launched from it keep running).
 
-| Error | What to do |
+Refusals about a request's fields (`user_data`, `image_id`, `plan_slug`) are 422
+`VALIDATION_FAILED` with the field and its code; check them with
+`e.HasField("user_data", pantech.CodeUserDataTooLarge)` after `e, ok := pantech.AsError(err)`.
+
+| Code | What to do |
 |---|---|
 | `IMAGE_SOURCE_NOT_STOPPED` | Stop the instance, or image a snapshot of its main disk. |
 | `IMAGE_REFERENCE_CONFLICT` | Send `ImageSlug` or `ImageID`, not both. |
 | `IMAGE_NOT_IN_REGION` | Launch in the region the image was made in. |
 | `PLAN_TOO_SMALL_FOR_IMAGE` | Pick a plan whose disk is at least the image's `MinDiskGB`. |
+| `IMAGE_NOT_AVAILABLE` | The image is still being made (or failed): wait until `Images.Get` shows `available`. |
 | `USER_DATA_TOO_LARGE` / `USER_DATA_UNRECOGNISED` / `USER_DATA_INVALID` | Send at most 10 KiB of plain text starting with `#cloud-config` or `#!`; check the YAML parses. |
 
 ## One-click apps
@@ -772,8 +777,9 @@ Apps come in two admin modes (`App.AdminMode`):
   password manager and change it inside the app. The call is never retried and the returned value
   never prints the password. AI app keys cannot call it (`APP_CREDENTIALS_NOT_FOR_AI_APPS`).
 - `first_visitor`: whoever opens the admin page first becomes its administrator. To make sure that
-  is you, the page answers only `AdminAccessCIDR` (your own public address, required for these
-  apps) until you have made your account; then call `Instances.OpenAppAdmin` to open it to
+  is you, the page answers only `AdminAccessCIDR` (your own public address; when left out, the
+  address the request comes from, so set it explicitly when calling from a server or CI) until you
+  have made your account; then call `Instances.OpenAppAdmin` to open it to
   everyone. SSH stays limited to your address.
 
 `Instances.GetApp` shows the app's URL, admin state and the firewall rules Pantech made for it.
