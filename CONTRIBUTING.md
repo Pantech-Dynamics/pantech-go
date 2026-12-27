@@ -7,7 +7,7 @@ issue.
 
 ## Development setup
 
-You need Go 1.23 or newer. The module has no dependencies outside the standard library.
+You need Go 1.26 or newer. The module has no dependencies outside the standard library.
 
 ```sh
 git clone https://github.com/Pantech-Dynamics/pantech-go
@@ -25,6 +25,7 @@ gofmt -l .               # must print nothing
 go vet ./...
 go test -race ./...
 go build ./...           # includes examples/
+go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...  # no known vulnerabilities
 ```
 
 ## Layout
@@ -82,7 +83,8 @@ The SDK follows the published OpenAPI spec at
   mapping (`Stream` is the one exception).
 - `Do`'s signature, the option names and `*Error`'s fields are public API: do not change them in a
   minor release.
-- Keep the module dependency-free and on `go 1.23`.
+- Keep the module dependency-free and on the oldest Go release still supported (`go 1.26`
+  today; Go supports the two most recent releases).
 - Never log or print the API key, and never put it in a URL or an error.
 - Add tests for every change in behaviour.
 - A change users will notice gets a line under `## Unreleased` in `CHANGELOG.md`, in the same pull

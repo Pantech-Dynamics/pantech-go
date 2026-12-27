@@ -404,3 +404,249 @@ const (
 	// to dismiss it (409).
 	CodeProposalNotApprovable = "PROPOSAL_NOT_APPROVABLE"
 )
+
+// Problem codes of custom images and user data. Branch on them with IsCode;
+// those of a create or rebuild request's fields (user_data, image_id,
+// plan_slug) come as the code of a 422 VALIDATION_FAILED field error: check
+// them with Error.HasField, e.g. e.HasField("user_data",
+// CodeUserDataTooLarge).
+const (
+	// Custom images are not enabled for the organization: contact support to
+	// request access (403).
+	CodeCustomImagesNotEnabled = "CUSTOM_IMAGES_NOT_ENABLED"
+	// The organization holds its limit of custom images: delete one (403).
+	CodeImageLimitReached = "IMAGE_LIMIT_REACHED"
+	// No image with this id or slug in the organization, or it is deleted
+	// (404, or a 422 field code on image_slug).
+	CodeImageNotFound = "IMAGE_NOT_FOUND"
+	// `visibility` must be all, public or private (422).
+	CodeInvalidVisibility = "INVALID_VISIBILITY"
+	// A name is empty, too long, or has leading or trailing spaces (422).
+	CodeInvalidName = "INVALID_NAME"
+	// A description is longer than allowed (422).
+	CodeInvalidDescription = "INVALID_DESCRIPTION"
+	// The image source must name exactly one of instance_id or snapshot_id
+	// (422).
+	CodeImageSourceRequired = "IMAGE_SOURCE_REQUIRED"
+	// The source instance is running: stop it first (422).
+	CodeImageSourceNotStopped = "IMAGE_SOURCE_NOT_STOPPED"
+	// The snapshot is of a volume or database, not an instance's main disk
+	// (422).
+	CodeImageSourceNotBootable = "IMAGE_SOURCE_NOT_BOOTABLE"
+	// The source disk is encrypted and cannot be made into an image (422).
+	CodeImageSourceEncrypted = "IMAGE_SOURCE_ENCRYPTED"
+	// Windows servers and copied servers cannot be imaged yet (422).
+	CodeImageSourceNotSupported = "IMAGE_SOURCE_NOT_SUPPORTED"
+	// The source is not ready to be imaged yet: wait, then retry (409).
+	CodeImageSourceNotReady = "IMAGE_SOURCE_NOT_READY"
+	// The image is still being made and cannot be deleted yet (409).
+	CodeImageStillCreating = "IMAGE_STILL_CREATING"
+	// The custom image named by image_id is still being made, or it failed:
+	// launch from it once its Status is `available` (409).
+	CodeImageNotAvailable = "IMAGE_NOT_AVAILABLE"
+	// Send image_slug or image_id, not both (422).
+	CodeImageReferenceConflict = "IMAGE_REFERENCE_CONFLICT"
+	// The custom image was made in another region (422).
+	CodeImageNotInRegion = "IMAGE_NOT_IN_REGION"
+	// The plan's disk is smaller than the image's min_disk_gb (422).
+	CodePlanTooSmallForImage = "PLAN_TOO_SMALL_FOR_IMAGE"
+	// user_data is larger than 10 KiB (422).
+	CodeUserDataTooLarge = "USER_DATA_TOO_LARGE"
+	// user_data is of a kind that is not taken, such as base64, gzip or
+	// `#include`: send the text itself, starting with `#cloud-config` or
+	// `#!` (422).
+	CodeUserDataUnrecognised = "USER_DATA_UNRECOGNISED"
+	// user_data's `#cloud-config` YAML does not parse; the detail says why,
+	// never what it held (422).
+	CodeUserDataInvalid = "USER_DATA_INVALID"
+	// The image does not run cloud-init, such as a Windows image (422).
+	CodeUserDataNotSupportedForImage = "USER_DATA_NOT_SUPPORTED_FOR_IMAGE"
+	// User data is not available for the organization or zone yet (422).
+	CodeUserDataUnavailable = "USER_DATA_UNAVAILABLE"
+)
+
+// Problem codes of managed Valkey.
+const (
+	// eviction_policy is not one of the offered policies (422).
+	CodeInvalidDatabaseEvictionPolicy = "INVALID_DATABASE_EVICTION_POLICY"
+	// The engine does not have this option, such as eviction_policy for a
+	// SQL engine, or SQL features, replicas, standby, pooling or
+	// point-in-time recovery for Valkey (422).
+	CodeEngineFeatureUnsupported = "ENGINE_FEATURE_UNSUPPORTED"
+)
+
+// Problem codes of one-click apps. Those about app_slug and app_settings in
+// a create request come as the code of a 422 VALIDATION_FAILED field error
+// (Error.HasField), such as HasField("app_settings.admin_email",
+// CodeAppAdminEmailRequired).
+const (
+	// One-click apps are not enabled for the organization: contact support
+	// to request access (403).
+	CodeAppsNotEnabled = "APPS_NOT_ENABLED"
+	// One-click apps are not available right now: try again shortly (503).
+	CodeAppsUnavailable = "APPS_UNAVAILABLE"
+	// app_slug is not an app from Apps.List (404 or 422).
+	CodeAppNotFound = "APP_NOT_FOUND"
+	// The instance has no one-click app (404).
+	CodeInstanceAppNotFound = "INSTANCE_APP_NOT_FOUND"
+	// user_data cannot be sent with app_slug (422).
+	CodeAppUserDataConflict = "APP_USER_DATA_CONFLICT"
+	// The app installs only on its own image: leave out image_slug, image_id
+	// and encrypted (422).
+	CodeAppImageMismatch = "APP_IMAGE_MISMATCH"
+	// The plan is below the app's minimums: pick its min_plan_slug or bigger
+	// (422).
+	CodeAppPlanTooSmall = "APP_PLAN_TOO_SMALL"
+	// app_settings.public_ip applies only in a VPC subnet (422).
+	CodeAppPublicIPNotInVPC = "APP_PUBLIC_IP_NOT_IN_VPC"
+	// The app needs app_settings.admin_email (422).
+	CodeAppAdminEmailRequired = "APP_ADMIN_EMAIL_REQUIRED"
+	// app_settings.admin_email is not a valid address (422).
+	CodeInvalidAppAdminEmail = "INVALID_APP_ADMIN_EMAIL"
+	// app_settings.domain is not a valid host name (422).
+	CodeInvalidAppDomain = "INVALID_APP_DOMAIN"
+	// The app does not take app_settings.domain (422).
+	CodeAppDomainNotSupported = "APP_DOMAIN_NOT_SUPPORTED"
+	// app_settings.admin_access_cidr must be a public IPv4 address or a /16
+	// to /32 range (422).
+	CodeInvalidAppAdminAccessCIDR = "INVALID_APP_ADMIN_ACCESS_CIDR"
+	// The app's admin page is claimed by its first visitor and the caller's
+	// public address could not be determined: send
+	// app_settings.admin_access_cidr (422).
+	CodeAppAdminAccessRequired = "APP_ADMIN_ACCESS_REQUIRED"
+	// The generated password was already shown, or expired after 7 days:
+	// reset it inside the app (410).
+	CodeAppCredentialsAlreadyShown = "APP_CREDENTIALS_ALREADY_SHOWN"
+	// An AI app's key cannot reveal an app's password: a person signs in to
+	// the console or uses a standard key (403).
+	CodeAppCredentialsNotForAIApps = "APP_CREDENTIALS_NOT_FOR_AI_APPS"
+	// The admin page is already open to everyone (409).
+	CodeAppAdminAlreadyOpen = "APP_ADMIN_ALREADY_OPEN"
+	// The instance uses a firewall you chose: open the port there (409).
+	CodeAppFirewallNotManaged = "APP_FIREWALL_NOT_MANAGED"
+	// Instances.AddAppSubnetRules was called without AcknowledgeSubnetWide
+	// true: review InstanceApp.RequiredSubnetRules, then confirm (422, field
+	// acknowledge_subnet_wide).
+	CodeSubnetWideAcknowledgementRequired = "SUBNET_WIDE_ACKNOWLEDGEMENT_REQUIRED"
+	// The instance is not in a VPC subnet; its own firewall already carries
+	// the app's ports (409).
+	CodeAppNotInVPC = "APP_NOT_IN_VPC"
+	// The instance is being deleted, failed or no longer exists (409).
+	CodeAppServerNotActive = "APP_SERVER_NOT_ACTIVE"
+	// The subnet does not take firewall rules (409). Also returned by
+	// FirewallRules on a subnet outside a VPC.
+	CodeFirewallRulesNotSupported = "FIREWALL_RULES_NOT_SUPPORTED"
+	// Another rule took the rule number. From Instances.AddAppSubnetRules
+	// (422, field number) it means other rules took the suggested numbers at
+	// the same moment twice in a row: call again.
+	CodeRuleNumberTaken = "RULE_NUMBER_TAKEN"
+	// AI app access is turned off for the organization (403).
+	CodeAIAppsDisabled = "AI_APPS_DISABLED"
+)
+
+// Problem codes of Pantech Tunnel.
+const (
+	// Tunnels are not enabled for the organization: contact support to
+	// request access (403).
+	CodeTunnelsNotEnabled = "TUNNELS_NOT_ENABLED"
+	CodeTunnelNotFound    = "TUNNEL_NOT_FOUND"
+	// The organization holds its limit of tunnels (403).
+	CodeTunnelLimitReached = "TUNNEL_LIMIT_REACHED"
+	// The name is taken, or reserved to another organization for 7 days
+	// after a delete (409).
+	CodeTunnelNameTaken = "TUNNEL_NAME_TAKEN"
+	// Names are 3 to 40 lowercase letters, digits and dashes, starting with
+	// a letter and not ending with a dash (422).
+	CodeTunnelNameInvalid = "TUNNEL_NAME_INVALID"
+	// The name is reserved or looks like impersonation or phishing (422).
+	CodeTunnelNameBlocked = "TUNNEL_NAME_BLOCKED"
+	// Pantech took the tunnel down; see its takedown_reason (409).
+	CodeTunnelTakenDown          = "TUNNEL_TAKEN_DOWN"
+	CodeTunnelDomainNotFound     = "TUNNEL_DOMAIN_NOT_FOUND"
+	CodeTunnelDomainLimitReached = "TUNNEL_DOMAIN_LIMIT_REACHED"
+	// Another tunnel holds this host name verified: refused when adding the
+	// domain, or when verifying it (409).
+	CodeTunnelDomainTaken = "TUNNEL_DOMAIN_TAKEN"
+	// The host name is not a valid public domain name (422).
+	CodeTunnelDomainInvalid = "TUNNEL_DOMAIN_INVALID"
+	// The certificate is not issued or does not cover the host name (422).
+	CodeTunnelDomainCertificateInvalid = "TUNNEL_DOMAIN_CERTIFICATE_INVALID"
+	// The DNS records were not found yet: check them and retry in a few
+	// minutes (409).
+	CodeTunnelDomainNotVerified      = "TUNNEL_DOMAIN_NOT_VERIFIED"
+	CodeTunnelCredentialNotFound     = "TUNNEL_CREDENTIAL_NOT_FOUND"
+	CodeTunnelCredentialLimitReached = "TUNNEL_CREDENTIAL_LIMIT_REACHED"
+	// A retry of a credential create: the secret is never shown again. List
+	// the credentials and revoke one that was never received (409).
+	CodeTunnelCredentialReplayed = "TUNNEL_CREDENTIAL_REPLAYED"
+)
+
+// Problem codes of load balancer security and validation. Most security
+// validation failures are 422 VALIDATION_FAILED whose errors[] carry the
+// field and one of these codes: check them with Error.HasField.
+const (
+	// Load balancer security is not enabled for the organization (403).
+	CodeLoadBalancerSecurityNotEnabled = "LOAD_BALANCER_SECURITY_NOT_ENABLED"
+	// Security settings are for `https` appliance load balancers only.
+	CodeLoadBalancerSecurityNotSupported = "LOAD_BALANCER_SECURITY_NOT_SUPPORTED"
+	// The WAF needs a load balancer built for it (at least 2 vCPUs): create
+	// one with the WAF on.
+	CodeLoadBalancerWAFApplianceTooSmall = "LOAD_BALANCER_WAF_APPLIANCE_TOO_SMALL"
+	// The selected countries have more than 150,000 address ranges: choose
+	// fewer countries.
+	CodeLoadBalancerGeoTooLarge = "LOAD_BALANCER_GEO_TOO_LARGE"
+	// The load balancer is changing or not ready yet: retry shortly (409).
+	CodeLoadBalancerNotChangeable = "LOAD_BALANCER_NOT_CHANGEABLE"
+	CodeLoadBalancerNotReady      = "LOAD_BALANCER_NOT_READY"
+	// Security data cannot be read right now: retry shortly (503).
+	CodeSecurityDataUnavailable = "SECURITY_DATA_UNAVAILABLE"
+	CodeIPPresetNotFound        = "IP_PRESET_NOT_FOUND"
+	CodeInvalidWAFMode          = "INVALID_WAF_MODE"
+	CodeInvalidParanoiaLevel    = "INVALID_PARANOIA_LEVEL"
+	CodeInvalidBodyInspectLimit = "INVALID_BODY_INSPECT_LIMIT"
+	CodeInvalidRuleID           = "INVALID_RULE_ID"
+	CodeInvalidRuleIDs          = "INVALID_RULE_IDS"
+	CodeTooManyRuleIDs          = "TOO_MANY_RULE_IDS"
+	CodeTooManyExclusions       = "TOO_MANY_EXCLUSIONS"
+	CodeInvalidPathPrefix       = "INVALID_PATH_PREFIX"
+	CodeInvalidRateLimit        = "INVALID_RATE_LIMIT"
+	CodeInvalidRateLimitWindow  = "INVALID_RATE_LIMIT_WINDOW"
+	CodeInvalidRateLimitKey     = "INVALID_RATE_LIMIT_KEY"
+	CodeInvalidRateLimitAction  = "INVALID_RATE_LIMIT_ACTION"
+	CodeTooManyRateLimits       = "TOO_MANY_RATE_LIMITS"
+	CodeInvalidIP               = "INVALID_IP"
+	CodeInvalidCountry          = "INVALID_COUNTRY"
+	CodeTooManyCountries        = "TOO_MANY_COUNTRIES"
+	// Set block_countries or allow_countries, not both.
+	CodeGeoBothLists = "GEO_BOTH_LISTS"
+	// Country rules are part of the WAF add-on: turn the WAF on.
+	CodeGeoNeedsWAF               = "GEO_NEEDS_WAF"
+	CodeInvalidTrustedProxyPreset = "INVALID_TRUSTED_PROXY_PRESET"
+	CodeInvalidTrustedProxyHeader = "INVALID_TRUSTED_PROXY_HEADER"
+	CodeInvalidCIDRPreset         = "INVALID_CIDR_PRESET"
+	CodeInvalidTime               = "INVALID_TIME"
+	CodeInvalidAlgorithm          = "INVALID_ALGORITHM"
+	CodeInvalidPort               = "INVALID_PORT"
+	CodeInvalidCIDR               = "INVALID_CIDR"
+	CodeTooManyCIDRs              = "TOO_MANY_CIDRS"
+	CodeIPv6NotSupported          = "IPV6_NOT_SUPPORTED"
+)
+
+// Problem codes of price estimates.
+const (
+	// The request names nothing to price (422).
+	CodeNothingToPrice = "NOTHING_TO_PRICE"
+	// Too many lines: at most 50 lines in all, and at most 20 databases, 10
+	// load balancers and 10 Kubernetes clusters (422).
+	CodeTooManyLines = "TOO_MANY_LINES"
+	// A quantity or count is out of range (422).
+	CodeInvalidQuantity = "INVALID_QUANTITY"
+	// A database line is invalid (422).
+	CodeInvalidDatabase = "INVALID_DATABASE"
+	// A load balancer line is invalid (422).
+	CodeInvalidLoadBalancer = "INVALID_LOAD_BALANCER"
+	// A Kubernetes cluster line is invalid (422).
+	CodeInvalidCluster = "INVALID_CLUSTER"
+	// currency must be NGN or USD (422).
+	CodeUnsupportedCurrency = "UNSUPPORTED_CURRENCY"
+)

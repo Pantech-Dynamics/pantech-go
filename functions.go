@@ -22,16 +22,18 @@ const (
 	FunctionRuntimePython313 = "python3.13"
 	FunctionRuntimePython314 = "python3.14"
 	FunctionRuntimeBun13     = "bun1.3"
-	FunctionRuntimeGo125     = "go1.25"
-	FunctionRuntimeRuby33    = "ruby3.3"
-	FunctionRuntimePHP84     = "php8.4"
+	// Deprecated: go1.25 still deploys and runs, but move to FunctionRuntimeGo127.
+	FunctionRuntimeGo125  = "go1.25"
+	FunctionRuntimeGo127  = "go1.27"
+	FunctionRuntimeRuby33 = "ruby3.3"
+	FunctionRuntimePHP84  = "php8.4"
 )
 
 // FunctionRuntimes lists every runtime, oldest version of each language first.
 var FunctionRuntimes = []string{
 	FunctionRuntimeNodeJS22, FunctionRuntimeNodeJS24,
 	FunctionRuntimePython312, FunctionRuntimePython313, FunctionRuntimePython314,
-	FunctionRuntimeBun13, FunctionRuntimeGo125, FunctionRuntimeRuby33, FunctionRuntimePHP84,
+	FunctionRuntimeBun13, FunctionRuntimeGo125, FunctionRuntimeGo127, FunctionRuntimeRuby33, FunctionRuntimePHP84,
 }
 
 // Who may call a function's URL.
@@ -165,6 +167,9 @@ type FunctionVersion struct {
 	Active     bool    `json:"active"`
 	CreatedAt  string  `json:"created_at"`
 	FinishedAt *string `json:"finished_at"`
+	// RuntimeNotice is set when the version's runtime is deprecated: it still
+	// builds and runs, and this says which runtime to move to.
+	RuntimeNotice *string `json:"runtime_notice"`
 }
 
 // FunctionDeployment is an accepted deploy: the new version, and the
@@ -192,6 +197,14 @@ type CreatedFunctionKey struct {
 	// The key itself, starting `pfk_`. Store it now.
 	Key string `json:"key"`
 }
+
+// String describes the key without the key itself.
+func (k CreatedFunctionKey) String() string {
+	return "pantech.CreatedFunctionKey{ID: " + k.ID + ", Name: " + k.Name + ", Key: " + redactedIfSet(&k.Key) + "}"
+}
+
+// GoString hides the key from %#v too.
+func (k CreatedFunctionKey) GoString() string { return k.String() }
 
 // CreateFunctionKeyRequest names a new key.
 type CreateFunctionKeyRequest struct {

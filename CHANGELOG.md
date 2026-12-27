@@ -7,7 +7,93 @@ publishes a GitHub release with that section as its notes.
 
 ## Unreleased
 
-- `CreateDatabaseRequest.StorageTier`, `CreateDatabaseRequest.ProvisionedIOPS`, `Database.StorageTier` and `Database.ProvisionedIOPS` are removed: the provisioned-IOPS storage tier is no longer offered.
+- `FunctionRuntimeGo127` (`go1.27`, Go 1.27). `FunctionRuntimeGo125` is deprecated: it still deploys and runs. `FunctionVersion.RuntimeNotice` carries the API's notice on a version whose runtime is deprecated.
+
+## v0.17.0 — 2026-12-27
+
+### Security
+
+- Security: redirects are never followed, even with a client from `WithHTTPClient` that would (a copy is used, so
+  the caller's client is unchanged): a `3xx` answer returns an error wrapping the new `ErrRedirect`, so the API key
+  is never sent to another address. Responses stay capped at 32 MiB, as before.
+
+### Added
+
+- Custom images on the new `c.Images`: `List` (with `ListImagesParams.Visibility`: `all`, `public` or
+  `private`), `Get`, `Create` (from a stopped instance or a snapshot of its main disk), `Update` and `Delete`.
+  `Image` gains `Visibility`, `Owner`, `Description`, `Status`, `SizeBytes`, `MinDiskGB`, `SourceInstanceID`,
+  `SourceSnapshotID`, `SourceImageID`, `CreatedAt`, `OSFamily`, `MinVCPU` and `MinMemoryMB`; constants
+  `ImageVisibility*` and `ImageStatus*`.
+- First-boot user data and custom images on new and rebuilt instances: `CreateInstanceRequest.ImageID`,
+  `CreateInstanceRequest.UserData`, `RebuildRequest.ImageID`, `RebuildRequest.UserData`;
+  `Instance.UserDataPresent` and `Instance.CustomImageID`. `CreateInstanceRequest` and `RebuildRequest` never
+  print the user data (`String`/`GoString`).
+- One-click apps: the new `c.Apps` (`List`, `Get`), `CreateInstanceRequest.AppSlug` and `AppSettings`, and
+  `Instances.GetApp`, `Instances.OpenAppAdmin` and `Instances.RevealAppCredentials` (the generated admin
+  password, shown once: sent without an Idempotency-Key and never retried; `AppCredentials` never prints the
+  password).
+- Managed Valkey: `DatabaseEngineValkey`, `EvictionPolicy` on `CreateDatabaseRequest`, `UpdateDatabaseRequest`
+  and `Database`, `Database.ConnectionURI`, `DatabaseEngine.EvictionPolicies` and
+  `DatabaseEngine.DefaultEvictionPolicy`; constants `EvictionPolicy*`.
+- Pantech Tunnel on the new `c.Tunnels`: tunnels (`List`, `All`, `Create`, `Get`, `Update`, `Delete`), custom
+  domains (`ListDomains`, `AddDomain`, `UpdateDomain` to set or remove the certificate, `VerifyDomain`,
+  `RemoveDomain`), credentials (`ListCredentials`, `AllCredentials`, `CreateCredential` with an enrollment code
+  or a secret, `RevokeCredential`) and `Summary`. `CreateCredential` is never retried after a lost answer, and
+  `CreatedTunnelCredential` never prints the secret, the enrollment code or the login command.
+- Load balancer security: `LoadBalancers.SetSecurity` (WAF, rate limits, IP allow and deny lists, country
+  rules, trusted proxies, CIDR presets), `LoadBalancers.ListWAFEvents` / `AllWAFEvents`,
+  `LoadBalancers.GetIPPreset`, `CreateLoadBalancerRequest.Security`, and `LoadBalancer.Appliance`,
+  `LoadBalancer.Security` and `LoadBalancer.WAFStatus`. `SecurityGroupRule.SourcePreset` admits a managed
+  range set (`cloudflare`) on a security group.
+- `Catalog.ListDiskOfferingsWithParams` lists disk offerings with `*ListDiskOfferingsParams` (set `Currency` to
+  price them in `NGN` or `USD`). `Catalog.ListDiskOfferings` keeps its signature and lists them in the
+  organization's currency.
+- Prices: `Catalog.GetRateCard`; `PricingEstimateRequest` prices object storage, databases, load balancers,
+  public IPs, DNS zones, Kubernetes clusters and functions, with optional VAT, and `PricingEstimate` returns
+  each of them plus `UnpricedLines`, `VAT` and `TotalMinor`. `DiskOffering.MonthlyPriceMinor` and
+  `PricePerGBHourMicros`; `DiskOfferingQuoteParams.Currency`.
+- `IAMAction.Destructive` (an AI app's key also needs the `delete` scope for it) and `IAMAction.ManagersOnly`.
+  New permissions include `images:*`, `tunnels:*`, `load_balancers:UpdateSecurity`,
+  `load_balancers:ReadWafEvents` and `instances:AppCredentials`, with the managed policies
+  `pol_pantech_tunnel_manager`, `pol_pantech_registry_admin` and `pol_pantech_webhook_manager`.
+- Problem codes for each of these features (`CodeCustomImagesNotEnabled`, `CodeUserDataTooLarge`,
+  `CodeAppsNotEnabled`, `CodeAppCredentialsAlreadyShown`, `CodeTunnelsNotEnabled`,
+  `CodeTunnelCredentialReplayed`, `CodeLoadBalancerSecurityNotEnabled`, `CodeEngineFeatureUnsupported`,
+  `CodeNothingToPrice` and the rest; see errors.go), including the load balancer field codes `INVALID_NAME`,
+  `INVALID_ALGORITHM`, `INVALID_PORT`, `INVALID_CIDR`, `TOO_MANY_CIDRS` and `IPV6_NOT_SUPPORTED`.
+- One-click apps in a VPC subnet: `Instances.AddAppSubnetRules` (`AddAppSubnetRulesRequest.AcknowledgeSubnetWide`,
+  always sent, must be true) adds the subnet rules an app still needs, after you confirm that a subnet rule admits
+  traffic to every server in the subnet. Pantech never changes subnet rules by itself. `InstanceApp` gains
+  `SubnetID`, `SubnetAccess` (constants `AppSubnetAccess*`), `RequiredSubnetRules` (`InstanceAppSubnetRule`) and
+  `AddedSubnetRuleIDs`; problem codes `CodeSubnetWideAcknowledgementRequired`, `CodeAppNotInVPC`,
+  `CodeAppServerNotActive`, `CodeFirewallRulesNotSupported` and `CodeRuleNumberTaken`. `Instances.Delete` documents
+  that a VPC app server with a static IP returns the address release first and is deleted about a minute later.
+- `Tunnels.VerifyDomain` documents 409 `TUNNEL_DOMAIN_TAKEN` (the name is verified on another tunnel), and
+  `CreatedTunnelCredential.LoginCommand` never carries a credential secret: it reads it from
+  `PANTECH_TUNNEL_CREDENTIAL` on standard input (it is still hidden when printed).
+
+### Changed
+
+- Generated and caller-chosen database secrets never print: `String`/`GoString` on `DatabaseOrderAccepted`,
+  `DatabasePasswordAccepted`, `DatabaseReplicaAccepted` (the generated admin password), `DatabaseTemporaryLogin`
+  (its token), `CreatedFunctionKey` (the key), and `CreateDatabaseRequest`, `ChangeDatabasePasswordRequest` and
+  `CreateDatabaseUserRequest` (the password). The fields still read as before.
+
+- `CreateInstanceRequest.ImageSlug` is left out of the request when empty, so `ImageID` or `AppSlug` can be sent
+  instead.
+- The API no longer requires an Idempotency-Key on DELETE. The SDK still sends one, reused on every retry, so a
+  retried delete is answered from the API's record instead of acting twice.
+- Go 1.26 or newer is required (Go supports the two most recent releases); CI tests Go 1.26 and 1.27 and runs
+  govulncheck.
+
+### Deprecated
+
+- `Catalog.ListImages`: use `Images.List`, which can filter by visibility.
+
+### Removed
+
+- `CreateDatabaseRequest.StorageTier`, `CreateDatabaseRequest.ProvisionedIOPS`, `Database.StorageTier` and
+  `Database.ProvisionedIOPS`: the provisioned-IOPS storage tier is no longer offered.
 
 ## v0.16.0 — 2026-12-21
 

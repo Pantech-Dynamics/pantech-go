@@ -53,8 +53,28 @@ type CreateInstanceRequest struct {
 	Name string `json:"name"`
 	// The size, from `GET /public/v1/plans`.
 	PlanSlug string `json:"plan_slug"`
-	// The operating system, from `GET /public/v1/images`.
-	ImageSlug string `json:"image_slug"`
+	// The operating system, from `GET /public/v1/images`. Send it or ImageID,
+	// not both (422 IMAGE_REFERENCE_CONFLICT). With AppSlug it may be left
+	// out: the app's own image is used.
+	ImageSlug string `json:"image_slug,omitempty"`
+	// Instead of ImageSlug: an image's ID from `GET /public/v1/images`, such
+	// as one of your custom images (`cimg_…`, made in the same region: 422
+	// IMAGE_NOT_IN_REGION otherwise). The plan's disk must be at least the
+	// image's MinDiskGB (422 PLAN_TOO_SMALL_FOR_IMAGE).
+	ImageID *string `json:"image_id,omitempty"`
+	// Optional cloud-init user data run on the first boot: the text itself
+	// (not base64), at most 10 KiB of UTF-8 starting with `#cloud-config`,
+	// `#!` or another cloud-init header. It may hold secrets: the API keeps it
+	// encrypted until the instance is set up, never logs it and never returns
+	// it (Instance.UserDataPresent says one was sent), and this SDK never
+	// prints it (String and GoString hide it). Refused for Windows images and
+	// with AppSlug.
+	UserData *string `json:"user_data,omitempty"`
+	// Optional: install a one-click app from Apps.List on the first boot.
+	// The app's image is used when ImageSlug is left out.
+	AppSlug *string `json:"app_slug,omitempty"`
+	// Settings for AppSlug, checked strictly before they reach the instance.
+	AppSettings *AppSettings `json:"app_settings,omitempty"`
 	// Optional.
 	Encrypted *bool `json:"encrypted,omitempty"`
 	// An SSH key from `GET /public/v1/ssh-keys`, installed for the default user.
@@ -74,6 +94,16 @@ type CreateInstanceRequest struct {
 	// Turn on Dynamic IP once the instance runs. Needs an image whose `DynamicIPZones` include the zone the instance goes to.
 	DynamicIP *CreateInstanceDynamicIP `json:"address_rotation,omitempty"`
 }
+
+// String describes the request without its user data, which may hold
+// secrets.
+func (r CreateInstanceRequest) String() string {
+	return "pantech.CreateInstanceRequest{Name: " + r.Name + ", PlanSlug: " + r.PlanSlug + ", ImageSlug: " + r.ImageSlug +
+		", ImageID: " + derefOr(r.ImageID, "") + ", AppSlug: " + derefOr(r.AppSlug, "") + ", UserData: " + redactedIfSet(r.UserData) + "}"
+}
+
+// GoString hides the user data from %#v too.
+func (r CreateInstanceRequest) GoString() string { return r.String() }
 
 // CreateInstanceDynamicIP configures Dynamic IP on a new instance.
 type CreateInstanceDynamicIP struct {
@@ -186,6 +216,10 @@ type CreateLoadBalancerRequest struct {
 	CIDRList *[]string `json:"cidr_list,omitempty"`
 	// Instances to spread traffic across (at most 50).
 	InstanceIDs *[]string `json:"instance_ids,omitempty"`
+	// Security settings (`https` appliance load balancers only). With the WAF
+	// on (`detect` or `block`), the load balancer is built for it, with at
+	// least 2 vCPUs. Change them later with LoadBalancers.SetSecurity.
+	Security *LoadBalancerSecurity `json:"security,omitempty"`
 }
 
 // UpdateLoadBalancerRequest is the API's update load balancer request object.
@@ -252,9 +286,24 @@ type LoadBalancer struct {
 	// `active` once it serves traffic. One of: pending, provisioning, active, deleting, deleted, failed, unknown.
 	ObservedState string `json:"observed_state"`
 	// False while a change you made has not reached the load balancer yet.
-	InSync    bool       `json:"in_sync"`
-	CreatedAt *time.Time `json:"created_at"`
-	UpdatedAt *time.Time `json:"updated_at"`
+	InSync bool `json:"in_sync"`
+	// The appliance VM; nil for a `vpc_native` load balancer.
+	Appliance *LoadBalancerAppliance `json:"appliance"`
+	// The security settings in force: every field is present.
+	Security LoadBalancerSecurity `json:"security"`
+	// The WAF engine's state.
+	WAFStatus LoadBalancerWAFStatus `json:"waf_status"`
+	CreatedAt *time.Time            `json:"created_at"`
+	UpdatedAt *time.Time            `json:"updated_at"`
+}
+
+// LoadBalancerAppliance is the VM of an appliance load balancer.
+type LoadBalancerAppliance struct {
+	VCPU     int `json:"vcpu"`
+	MemoryMB int `json:"memory_mb"`
+	// Built for the WAF (at least 2 vCPUs). A load balancer that is not
+	// must be recreated with the WAF on to use it.
+	WAFCapable bool `json:"waf_capable"`
 }
 
 // KubernetesVersion is the API's kubernetes version object.
@@ -617,11 +666,20 @@ type ChangeDatabasePasswordRequest struct {
 	Password string `json:"password"`
 }
 
+// String describes the request without the password.
+func (r ChangeDatabasePasswordRequest) String() string {
+	return "pantech.ChangeDatabasePasswordRequest{Password: " + redactedIfSet(&r.Password) + "}"
+}
+
+// GoString hides the password from %#v too.
+func (r ChangeDatabasePasswordRequest) GoString() string { return r.String() }
+
 // CreateDatabaseRequest is the API's create database request object.
 type CreateDatabaseRequest struct {
 	// 1 to 255 characters, unique among your databases.
 	Name string `json:"name"`
-	// `postgresql`, `mysql` or `mariadb`; see `GET /public/v1/database-engines`. One of: postgresql, mysql, mariadb.
+	// `postgresql`, `mysql`, `mariadb` or `valkey`; see `GET /public/v1/database-engines`. One of: postgresql, mysql, mariadb, valkey.
+	// Valkey is offered only to organizations it is enabled for.
 	Engine string `json:"engine"`
 	// A version line offered for `engine` in `zone_id`, from `GET /public/v1/database-engines`, e.g. `18` for PostgreSQL or `8.4` for MySQL.
 	Version string `json:"version"`
@@ -705,10 +763,30 @@ type CreateDatabaseRequest struct {
 	BackupReplicationRegion *string `json:"backup_replication_region,omitempty"`
 	// Stop the database after this many minutes with no connections: 15 to 10080, or 0 (the default) to leave it running. A stopped database is billed for storage only. It does not start by itself when an application connects: start it with `POST /public/v1/databases/{database_id}/start`. Checked about every 10 minutes. Not allowed on a read replica or a database with a standby.
 	AutoPauseMinutes *int `json:"auto_pause_minutes,omitempty"`
+	// Valkey only: what happens when the data reaches the memory limit. One
+	// of the EvictionPolicy constants; `noeviction` (refuse writes) when left
+	// out. A SQL engine answers 422 ENGINE_FEATURE_UNSUPPORTED.
+	EvictionPolicy *string `json:"eviction_policy,omitempty"`
 }
+
+// String describes the request without the admin password.
+func (r CreateDatabaseRequest) String() string {
+	return "pantech.CreateDatabaseRequest{Name: " + r.Name + ", Engine: " + r.Engine + ", Version: " + r.Version +
+		", PlanSlug: " + r.PlanSlug + ", ZoneID: " + r.ZoneID + ", Password: " + redactedIfSet(r.Password) + "}"
+}
+
+// GoString hides the admin password from %#v too.
+func (r CreateDatabaseRequest) GoString() string { return r.String() }
 
 // Database is the API's database object.
 type Database struct {
+	// Valkey only: the eviction policy, applied to the server within about
+	// 10 minutes of a change. Nil for the SQL engines.
+	EvictionPolicy *string `json:"eviction_policy"`
+	// Valkey only: `rediss://<admin_username>@<hostname>:<port>/0`, without
+	// the password: add it after the user name to connect. Nil for the SQL
+	// engines.
+	ConnectionURI *string `json:"connection_uri"`
 	// True when the database refuses plaintext connections and presents a certificate for its hostname that chains to *Get the database CA certificate*.
 	TLSRequired *bool `json:"tls_required,omitempty"`
 	// When true, deletion requests are refused until deletion protection is disabled.
@@ -831,11 +909,11 @@ type Database struct {
 	ID string `json:"id"`
 	// Its name, unique among your databases.
 	Name string `json:"name"`
-	// `postgresql`, `mysql` or `mariadb`. One of: postgresql, mysql, mariadb.
+	// `postgresql`, `mysql`, `mariadb` or `valkey`. One of: postgresql, mysql, mariadb, valkey.
 	Engine string `json:"engine"`
 	// The engine's version line, e.g. `18` or `8.4`. Minor updates within the line are applied by the platform.
 	Version string `json:"version"`
-	// The TCP port to connect to: 5432 for PostgreSQL, 3306 for MySQL and MariaDB.
+	// The TCP port to connect to: 5432 for PostgreSQL, 3306 for MySQL and MariaDB, 6379 for Valkey (TLS only).
 	Port int `json:"port"`
 	// The plan setting its vCPU and memory.
 	PlanID string `json:"plan_id"`
@@ -946,12 +1024,18 @@ type DatabaseEngineStorage struct {
 
 // DatabaseEngine is the API's database engine object.
 type DatabaseEngine struct {
-	// The value `engine` takes in *Create a database*: `postgresql`, `mysql` or `mariadb`.
+	// The value `engine` takes in *Create a database*: `postgresql`, `mysql`, `mariadb` or `valkey`.
 	Engine string `json:"engine"`
 	// The engine's name for display.
 	DisplayName string `json:"display_name"`
-	// The port its databases listen on: 5432 or 3306.
+	// The port its databases listen on: 5432, 3306 or 6379 (Valkey, TLS only).
 	Port int `json:"port"`
+	// Valkey: the eviction policies a database may use (EvictionPolicy).
+	// Empty for the SQL engines.
+	EvictionPolicies []string `json:"eviction_policies"`
+	// Valkey: the policy a new database gets when EvictionPolicy is left
+	// out (`noeviction`). Nil for the SQL engines.
+	DefaultEvictionPolicy *string `json:"default_eviction_policy"`
 	// Version lines offered for new databases, long-term-support lines only.
 	Versions []DatabaseEngineVersion `json:"versions"`
 	// The data disk sizes a new database of this engine may have, per zone: use them for `storage_gb` in *Create a database* and *Grow a database's storage*.
@@ -1014,6 +1098,15 @@ type DatabaseOrderAccepted struct {
 	Password *string `json:"password"`
 }
 
+// String describes the order without the generated password.
+func (a DatabaseOrderAccepted) String() string {
+	return "pantech.DatabaseOrderAccepted{OrderID: " + a.OrderID + ", DatabaseID: " + a.DatabaseID + ", Status: " + a.Status +
+		", AdminUsername: " + a.AdminUsername + ", Password: " + redactedIfSet(a.Password) + "}"
+}
+
+// GoString hides the generated password from %#v too.
+func (a DatabaseOrderAccepted) GoString() string { return a.String() }
+
 // DatabasePasswordAccepted is the API's database password accepted object.
 // Returned with `202 Accepted` by `reset-password`, with `Cache-Control: no-store`.
 type DatabasePasswordAccepted struct {
@@ -1028,6 +1121,15 @@ type DatabasePasswordAccepted struct {
 	// The generated admin password (32 letters and digits), in this response only.
 	Password *string `json:"password"`
 }
+
+// String describes the change without the generated password.
+func (a DatabasePasswordAccepted) String() string {
+	return "pantech.DatabasePasswordAccepted{OperationID: " + a.OperationID + ", ResourceID: " + a.ResourceID +
+		", Status: " + a.Status + ", Password: " + redactedIfSet(a.Password) + "}"
+}
+
+// GoString hides the generated password from %#v too.
+func (a DatabasePasswordAccepted) GoString() string { return a.String() }
 
 // DiskOffering is the API's disk offering object.
 type DiskOffering struct {
@@ -1045,6 +1147,11 @@ type DiskOffering struct {
 	Currency string `json:"currency"`
 	// Price per hour in minor units of `currency`: for the whole volume, or per GB for a custom-size offering.
 	HourlyPriceMinor int64 `json:"hourly_price_minor"`
+	// A 730-hour month in minor units of `currency`: for the whole volume,
+	// or per GB for a custom-size offering.
+	MonthlyPriceMinor int64 `json:"monthly_price_minor"`
+	// The exact price of one GB-hour, in millionths of a minor unit.
+	PricePerGBHourMicros int64 `json:"price_per_gb_hour_micros"`
 }
 
 // Failure is the API's failure object.
@@ -1140,6 +1247,37 @@ type Image struct {
 	Version string `json:"version"`
 	// Zones this image can be deployed in.
 	Zones []string `json:"zones"`
+	// `linux` images sign in with an SSH key, `windows` images over Remote
+	// Desktop. One of: linux, windows.
+	OSFamily string `json:"os_family,omitempty"`
+	// The fewest vCPUs a plan needs for this image; 0 is no minimum.
+	MinVCPU int `json:"min_vcpu,omitempty"`
+	// The least memory, in MB, a plan needs for this image; 0 is no minimum.
+	MinMemoryMB int `json:"min_memory_mb,omitempty"`
+	// `public` for a catalogue image, `private` for one of your
+	// organization's custom images. One of: public, private.
+	Visibility string `json:"visibility,omitempty"`
+	// `org` for a custom image; nil for a catalogue image.
+	Owner *string `json:"owner"`
+	// A custom image's description; nil for a catalogue image.
+	Description *string `json:"description"`
+	// A custom image's status: launch from it once it is `available`. Nil
+	// for a catalogue image. One of: creating, available, failed, deleting.
+	Status *string `json:"status"`
+	// A custom image's stored size in bytes, which is billed per GiB-month
+	// (rounded up to whole GiB) at the snapshot rate.
+	SizeBytes *int64 `json:"size_bytes"`
+	// The smallest plan disk, in GB, a custom image fits on.
+	MinDiskGB *int `json:"min_disk_gb"`
+	// The instance a custom image was made from.
+	SourceInstanceID *string `json:"source_instance_id"`
+	// The snapshot a custom image was made from.
+	SourceSnapshotID *string `json:"source_snapshot_id"`
+	// The catalogue image the custom image's source ran; its minimums and
+	// agent support apply.
+	SourceImageID *string `json:"source_image_id"`
+	// When the custom image was requested; nil for a catalogue image.
+	CreatedAt *time.Time `json:"created_at"`
 	// True for an encrypted image: the instance's root disk is encrypted on our storage, with its own key, and the instance needs our key servers to start.
 	Encrypted bool `json:"encrypted"`
 	// On an encrypted image, the slug of the plain image it is the encrypted version of (e.g. `ubuntu-24-04` for `ubuntu-24-04-encrypted`); null otherwise.
@@ -1367,6 +1505,12 @@ type Instance struct {
 	Spec *InstanceSpec `json:"spec"`
 	// Your own labels, as sent at create.
 	Tags map[string]string `json:"tags"`
+	// True when the instance was created, or last rebuilt, with user data.
+	// The user data itself is never returned.
+	UserDataPresent bool `json:"user_data_present"`
+	// The custom image (`cimg_…`) the instance boots from; nil for a
+	// catalogue image.
+	CustomImageID *string `json:"custom_image_id"`
 	// Why the last change failed, when it did; otherwise null.
 	Failure *Failure `json:"failure"`
 	// When it was created (RFC 3339, UTC).
@@ -1618,8 +1762,139 @@ type PricingEstimate struct {
 	SnapshotGB        *PricingEstimateExtra    `json:"snapshot_gb"`
 	// False when any line could not be priced.
 	PricingComplete bool `json:"pricing_complete"`
-	// The sum of every priced line, in minor units.
+	// The sum of every priced line before VAT, in minor units, whether or
+	// not PricingComplete. Lines that could not be priced are left out (see
+	// UnpricedLines).
 	PricedSubtotalMinor int64 `json:"priced_subtotal_minor"`
+	// Object storage, when requested; nil otherwise.
+	ObjectStorage *PricingEstimateObjectStorage `json:"object_storage"`
+	// Managed databases, each priced as servers of its plan without a public
+	// address (a standby is a second server).
+	Databases []PricingEstimateDatabase `json:"databases"`
+	// Load balancers, by kind.
+	LoadBalancers []PricingEstimateLoadBalancer `json:"load_balancers"`
+	// Additional public IPs, when requested; nil otherwise.
+	PublicIPs *PricingEstimateCount `json:"public_ips"`
+	// Hosted DNS zones, when requested; nil otherwise.
+	DNSZones *PricingEstimateDNSZones `json:"dns_zones"`
+	// Kubernetes clusters: nodes are billed as servers of the node plan
+	// without an address.
+	KubernetesClusters []PricingEstimateKubernetesCluster `json:"kubernetes_clusters"`
+	// Functions, when requested; nil otherwise.
+	Functions *PricingEstimateFunctions `json:"functions"`
+	// Every requested line that could not be priced, by its place in the
+	// request. Empty exactly when PricingComplete.
+	UnpricedLines []PricingUnpricedLine `json:"unpriced_lines"`
+	// With IncludeVAT: VAT on PricedSubtotalMinor. Nil otherwise.
+	VAT *PricingEstimateVAT `json:"vat"`
+	// With IncludeVAT: PricedSubtotalMinor plus VAT. Nil otherwise.
+	TotalMinor *int64 `json:"total_minor"`
+}
+
+// PricingAmount is one priced amount of an estimate or the rate card.
+type PricingAmount struct {
+	Priced bool `json:"priced"`
+	// In minor units; nil when not priced.
+	AmountMinor *int64 `json:"amount_minor"`
+	// Why it could not be priced (`plan_not_found`, `not_priced`,
+	// `storage_below_plan_disk`, `unavailable`); nil when priced.
+	UnpricedReason *string `json:"unpriced_reason"`
+}
+
+// PricingCurrencyAmount is a PricingAmount in one currency.
+type PricingCurrencyAmount struct {
+	// `NGN` or `USD`.
+	Currency string `json:"currency"`
+	PricingAmount
+}
+
+// PricingEstimateObjectStorage is a month of object storage in an estimate.
+type PricingEstimateObjectStorage struct {
+	StorageGB     int           `json:"storage_gb"`
+	EgressGB      int           `json:"egress_gb"`
+	WriteRequests int           `json:"write_requests"`
+	ReadRequests  int           `json:"read_requests"`
+	Storage       PricingAmount `json:"storage"`
+	Egress        PricingAmount `json:"egress"`
+	Writes        PricingAmount `json:"writes"`
+	Reads         PricingAmount `json:"reads"`
+	// What a month with stored data adds to reach the monthly minimum.
+	MinimumTopUp PricingAmount `json:"minimum_top_up"`
+	Total        PricingAmount `json:"total"`
+}
+
+// PricingEstimateDatabase is one database line of an estimate.
+type PricingEstimateDatabase struct {
+	PlanSlug     string `json:"plan_slug"`
+	Quantity     int    `json:"quantity"`
+	RunningHours int    `json:"running_hours"`
+	// The data disk priced: the request's, or the plan's disk when it sent 0.
+	StorageGB        int           `json:"storage_gb"`
+	Standby          bool          `json:"standby"`
+	ConnectionPooler bool          `json:"connection_pooler"`
+	PublicEndpoint   bool          `json:"public_endpoint"`
+	Servers          PricingAmount `json:"servers"`
+	Pooler           PricingAmount `json:"pooler"`
+	EndpointAddress  PricingAmount `json:"endpoint_address"`
+	Total            PricingAmount `json:"total"`
+}
+
+// PricingEstimateLoadBalancer is one load balancer line of an estimate.
+type PricingEstimateLoadBalancer struct {
+	// One of: appliance, vpc.
+	Kind  string        `json:"kind"`
+	Count int           `json:"count"`
+	Total PricingAmount `json:"total"`
+}
+
+// PricingEstimateCount is a counted line of an estimate, such as public IPs.
+type PricingEstimateCount struct {
+	Count int           `json:"count"`
+	Total PricingAmount `json:"total"`
+}
+
+// PricingEstimateDNSZones is the DNS line of an estimate: the first
+// FreeZones are free.
+type PricingEstimateDNSZones struct {
+	Count         int           `json:"count"`
+	FreeZones     int           `json:"free_zones"`
+	BillableZones int           `json:"billable_zones"`
+	Total         PricingAmount `json:"total"`
+}
+
+// PricingEstimateKubernetesCluster is one cluster line of an estimate.
+type PricingEstimateKubernetesCluster struct {
+	NodePlanSlug      string        `json:"node_plan_slug"`
+	NodeCount         int           `json:"node_count"`
+	RunningHours      int           `json:"running_hours"`
+	PublicEndpoint    bool          `json:"public_endpoint"`
+	ControlPlaneMinor int64         `json:"control_plane_minor"`
+	Nodes             PricingAmount `json:"nodes"`
+	EndpointAddress   PricingAmount `json:"endpoint_address"`
+	Total             PricingAmount `json:"total"`
+}
+
+// PricingEstimateFunctions is the functions line of an estimate.
+type PricingEstimateFunctions struct {
+	Requests       int           `json:"requests"`
+	GBSeconds      int           `json:"gb_seconds"`
+	RequestsAmount PricingAmount `json:"requests_amount"`
+	ComputeAmount  PricingAmount `json:"compute_amount"`
+	Total          PricingAmount `json:"total"`
+}
+
+// PricingUnpricedLine names a requested line that could not be priced.
+type PricingUnpricedLine struct {
+	// The line's place in the request, such as `machines[1]`.
+	Line   string `json:"line"`
+	Reason string `json:"reason"`
+}
+
+// PricingEstimateVAT is the VAT of an estimate made with IncludeVAT.
+type PricingEstimateVAT struct {
+	// 750 is 7.5%.
+	RateBasisPoints int   `json:"rate_basis_points"`
+	AmountMinor     int64 `json:"amount_minor"`
 }
 
 // PricingEstimateMachineRequest is the API's pricing estimate machine request object.
@@ -1643,6 +1918,74 @@ type PricingEstimateRequest struct {
 	NetworkCount *int `json:"network_count,omitempty"`
 	// Snapshot storage in GB.
 	SnapshotGB *int `json:"snapshot_gb,omitempty"`
+	// A month of object storage.
+	ObjectStorage *PricingObjectStorageRequest `json:"object_storage,omitempty"`
+	// Managed databases (at most 20 lines).
+	Databases *[]PricingDatabaseRequest `json:"databases,omitempty"`
+	// Load balancers (at most 10 lines).
+	LoadBalancers *[]PricingLoadBalancerRequest `json:"load_balancers,omitempty"`
+	// Additional public IPs (static IPs), each held all month, 0 to 10000.
+	PublicIPCount *int `json:"public_ip_count,omitempty"`
+	// Hosted DNS zones, 0 to 25; the first 5 are free.
+	DNSZoneCount *int `json:"dns_zone_count,omitempty"`
+	// Kubernetes clusters (at most 10 lines).
+	KubernetesClusters *[]PricingKubernetesClusterRequest `json:"kubernetes_clusters,omitempty"`
+	// Functions requests and compute.
+	Functions *PricingFunctionsRequest `json:"functions,omitempty"`
+	// Also return VAT and the total with VAT.
+	IncludeVAT *bool `json:"include_vat,omitempty"`
+}
+
+// PricingObjectStorageRequest is a month of object storage to price.
+type PricingObjectStorageRequest struct {
+	// GiB stored on average over the month.
+	StorageGB *int `json:"storage_gb,omitempty"`
+	// GiB sent out.
+	EgressGB *int `json:"egress_gb,omitempty"`
+	// Uploads, copies, multipart parts, listings and bucket changes.
+	WriteRequests *int `json:"write_requests,omitempty"`
+	// Downloads and existence checks (GET, HEAD).
+	ReadRequests *int `json:"read_requests,omitempty"`
+}
+
+// PricingDatabaseRequest is one managed database line to price.
+type PricingDatabaseRequest struct {
+	PlanSlug string `json:"plan_slug"`
+	// 1 to 10000.
+	Quantity int `json:"quantity"`
+	// 0 to 730 hours a month.
+	RunningHours int `json:"running_hours"`
+	// Data disk in GB; 0 or absent is the plan's disk, and it cannot be smaller.
+	StorageGB *int `json:"storage_gb,omitempty"`
+	// A standby server, billed as a second server.
+	Standby          *bool `json:"standby,omitempty"`
+	ConnectionPooler *bool `json:"connection_pooler,omitempty"`
+	PublicEndpoint   *bool `json:"public_endpoint,omitempty"`
+}
+
+// PricingLoadBalancerRequest is one load balancer line to price.
+type PricingLoadBalancerRequest struct {
+	// One of: appliance, vpc.
+	Kind string `json:"kind"`
+	// 1 to 10000.
+	Count int `json:"count"`
+}
+
+// PricingKubernetesClusterRequest is one Kubernetes cluster line to price.
+type PricingKubernetesClusterRequest struct {
+	NodePlanSlug string `json:"node_plan_slug"`
+	// 1 to 100.
+	NodeCount int `json:"node_count"`
+	// 0 to 730 hours a month.
+	RunningHours   int   `json:"running_hours"`
+	PublicEndpoint *bool `json:"public_endpoint,omitempty"`
+}
+
+// PricingFunctionsRequest is a month of functions to price.
+type PricingFunctionsRequest struct {
+	Requests *int `json:"requests,omitempty"`
+	// Memory × run time, in GiB-seconds.
+	GBSeconds *int `json:"gb_seconds,omitempty"`
 }
 
 // AttachPublicIPRequest is the API's attach public iprequest object.
@@ -1694,7 +2037,22 @@ type PutSnapshotScheduleRequest struct {
 type RebuildRequest struct {
 	// The image to install, from `GET /public/v1/images`.
 	ImageSlug *string `json:"image_slug,omitempty"`
+	// Instead of ImageSlug: an image's ID, such as one of your custom images
+	// (`cimg_…`, in the instance's region). Send one or the other, not both.
+	ImageID *string `json:"image_id,omitempty"`
+	// Optional new cloud-init user data for the reinstalled disk, with the
+	// same rules as CreateInstanceRequest.UserData. Never printed by this SDK.
+	UserData *string `json:"user_data,omitempty"`
 }
+
+// String describes the request without its user data.
+func (r RebuildRequest) String() string {
+	return "pantech.RebuildRequest{ImageSlug: " + derefOr(r.ImageSlug, "") + ", ImageID: " + derefOr(r.ImageID, "") +
+		", UserData: " + redactedIfSet(r.UserData) + "}"
+}
+
+// GoString hides the user data from %#v too.
+func (r RebuildRequest) GoString() string { return r.String() }
 
 // RegionPlacement is the API's region placement object.
 type RegionPlacement struct {
@@ -1834,6 +2192,12 @@ type SecurityGroupRule struct {
 	PortRange string `json:"port_range"`
 	// One IPv4 CIDR: the source for `ingress`, the destination for `egress`, e.g. `203.0.113.4/32`.
 	CIDR string `json:"cidr"`
+	// `cloudflare`: an `ingress` rule from Cloudflare's published ranges,
+	// kept current by the platform. Send it with an empty CIDR and it is
+	// expanded into one rule per range, each read back with SourcePreset
+	// set; send those back as they are (or the single rule again) on a later
+	// change. At most 5 such rules a group. Nil for a rule you wrote.
+	SourcePreset *string `json:"source_preset,omitempty"`
 }
 
 // Snapshot is the API's snapshot object.
@@ -4459,6 +4823,15 @@ type IAMAction struct {
 	ResourceTypes []string `json:"resource_types"`
 	// Whether the organization's `read` member baseline allows it.
 	Read bool `json:"read"`
+	// Only owners and admins may hold the action, such as
+	// `members:ReadSignIns`.
+	ManagersOnly bool `json:"managers_only,omitempty"`
+	// The action erases data or cannot be undone: every delete, and actions
+	// such as `instances:Rebuild`, `certificates:Export` or
+	// `tunnels:RevokeCredential`. An AI app's key also needs the `delete`
+	// scope for it (403 INSUFFICIENT_SCOPE otherwise), and the managed policy
+	// `pol_pantech_deny_delete` denies it.
+	Destructive bool `json:"destructive"`
 }
 
 // IAMSettings is the API's access setting object.
@@ -5934,6 +6307,11 @@ type UpdateDatabaseRequest struct {
 	// Reachable from the internet at `public_endpoint`, from the addresses its access rules allow. Databases in a VPC subnet only. The public address is billed hourly while it is held.
 	PubliclyAccessible *bool `json:"publicly_accessible,omitempty"`
 	PrivateLinkEnabled *bool `json:"private_link_enabled,omitempty"`
+	// Valkey only: the eviction policy, applied to the running server within
+	// about 10 minutes with no restart and no lost keys. One of the
+	// EvictionPolicy constants. A SQL engine answers 422
+	// ENGINE_FEATURE_UNSUPPORTED.
+	EvictionPolicy *string `json:"eviction_policy,omitempty"`
 }
 
 // ResizeDatabaseRequest is the API's resize database request object.
@@ -5957,6 +6335,15 @@ type CreateDatabaseUserRequest struct {
 	// Optional. A logical database the new user gets all privileges on. Without it the user can sign in but has no access to any database.
 	Database *string `json:"database,omitempty"`
 }
+
+// String describes the request without the password.
+func (r CreateDatabaseUserRequest) String() string {
+	return "pantech.CreateDatabaseUserRequest{Username: " + r.Username + ", Password: " + redactedIfSet(&r.Password) +
+		", Database: " + derefOr(r.Database, "") + "}"
+}
+
+// GoString hides the password from %#v too.
+func (r CreateDatabaseUserRequest) GoString() string { return r.String() }
 
 // CreateLogicalDatabaseRequest is the API's create logical database request object.
 type CreateLogicalDatabaseRequest struct {
@@ -6116,6 +6503,15 @@ type DatabaseTemporaryLogin struct {
 	ExpiresAt *time.Time `json:"expires_at"`
 }
 
+// String describes the login without its token.
+func (l DatabaseTemporaryLogin) String() string {
+	return "pantech.DatabaseTemporaryLogin{Login: " + l.Login + ", DatabaseUser: " + l.DatabaseUser +
+		", Token: " + redactedIfSet(&l.Token) + "}"
+}
+
+// GoString hides the token from %#v too.
+func (l DatabaseTemporaryLogin) GoString() string { return l.String() }
+
 // DatabaseExportList is the API's database export list object.
 type DatabaseExportList struct {
 	Exports []DatabaseExport `json:"exports"`
@@ -6274,4 +6670,736 @@ type DatabaseReplicaAccepted struct {
 	// As for a new database: true only when a password was generated and is in `password`.
 	PasswordReturned bool    `json:"password_returned"`
 	Password         *string `json:"password"`
+}
+
+// String describes the replica without the generated password.
+func (a DatabaseReplicaAccepted) String() string {
+	return "pantech.DatabaseReplicaAccepted{DatabaseID: " + derefOr(a.DatabaseID, "") + ", ResourceID: " + a.ResourceID +
+		", Status: " + a.Status + ", Password: " + redactedIfSet(a.Password) + "}"
+}
+
+// GoString hides the generated password from %#v too.
+func (a DatabaseReplicaAccepted) GoString() string { return a.String() }
+
+// Custom images.
+
+// ImageVisibility values for ListImagesParams.Visibility and Image.Visibility.
+const (
+	ImageVisibilityAll     = "all"
+	ImageVisibilityPublic  = "public"
+	ImageVisibilityPrivate = "private"
+)
+
+// Custom image statuses (Image.Status).
+const (
+	ImageStatusCreating  = "creating"
+	ImageStatusAvailable = "available"
+	ImageStatusFailed    = "failed"
+	ImageStatusDeleting  = "deleting"
+)
+
+// CreateImageRequest makes a custom image from a stopped instance or from a
+// snapshot of an instance's main disk.
+type CreateImageRequest struct {
+	// 1 to 64 characters, no leading or trailing spaces.
+	Name string `json:"name"`
+	// Optional, at most 255 characters.
+	Description *string `json:"description,omitempty"`
+	// Exactly one of InstanceID (a stopped instance) or SnapshotID.
+	Source ImageSource `json:"source"`
+}
+
+// ImageSource is where a custom image is made from: set exactly one field.
+type ImageSource struct {
+	// A stopped instance, `vm_…`.
+	InstanceID *string `json:"instance_id,omitempty"`
+	// A snapshot of an instance's main disk, `snap_…`.
+	SnapshotID *string `json:"snapshot_id,omitempty"`
+}
+
+// UpdateImageRequest renames a custom image or changes its description.
+// Fields left nil are kept.
+type UpdateImageRequest struct {
+	// 1 to 64 characters, no leading or trailing spaces.
+	Name *string `json:"name,omitempty"`
+	// At most 255 characters.
+	Description *string `json:"description,omitempty"`
+}
+
+// Valkey eviction policies (CreateDatabaseRequest.EvictionPolicy,
+// UpdateDatabaseRequest.EvictionPolicy, Database.EvictionPolicy).
+const (
+	// Refuse writes that need memory once the limit is reached (the default).
+	EvictionPolicyNoEviction = "noeviction"
+	// Evict the least recently used keys.
+	EvictionPolicyAllKeysLRU = "allkeys-lru"
+	// Evict the least recently used keys that have an expiry.
+	EvictionPolicyVolatileLRU = "volatile-lru"
+	// Evict the least frequently used keys.
+	EvictionPolicyAllKeysLFU = "allkeys-lfu"
+	// Evict the least frequently used keys that have an expiry.
+	EvictionPolicyVolatileLFU = "volatile-lfu"
+	// Evict the keys with an expiry that expire soonest.
+	EvictionPolicyVolatileTTL = "volatile-ttl"
+)
+
+// DatabaseEngineValkey is the `engine` of a managed Valkey database.
+const DatabaseEngineValkey = "valkey"
+
+// One-click apps.
+
+// App admin modes (App.AdminMode, InstanceApp.AdminMode).
+const (
+	// Installed with an administrator and a generated password, shown once
+	// by Instances.RevealAppCredentials.
+	AppAdminModePreseeded = "preseeded"
+	// The first visitor of the admin page becomes its administrator: the
+	// page answers only AppSettings.AdminAccessCIDR until opened with
+	// Instances.OpenAppAdmin.
+	AppAdminModeFirstVisitor = "first_visitor"
+)
+
+// App is one app of the one-click app catalogue.
+type App struct {
+	// Send as CreateInstanceRequest.AppSlug.
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+	// The version Pantech installs, pinned and tested.
+	Version     string     `json:"version"`
+	Summary     string     `json:"summary"`
+	Description string     `json:"description"`
+	Category    string     `json:"category"`
+	Licence     AppLicence `json:"licence"`
+	// The smallest plan the app was tested on. A smaller plan is refused
+	// with 422 APP_PLAN_TOO_SMALL.
+	MinPlanSlug string `json:"min_plan_slug"`
+	// What the plan must have at least.
+	Minimums AppMinimums `json:"minimums"`
+	// The only image the app installs on; creating an instance uses it when
+	// ImageSlug is left out.
+	ImageSlug string    `json:"image_slug"`
+	Ports     []AppPort `json:"ports"`
+	// One of the AppAdminMode constants.
+	AdminMode string `json:"admin_mode"`
+	// AppSettings.AdminEmail is required.
+	AdminEmailRequired bool `json:"admin_email_required"`
+	// AppSettings.Domain is accepted.
+	DomainSupported bool `json:"domain_supported"`
+	// About how long the first-boot install takes.
+	InstallMinutes int    `json:"install_minutes"`
+	DocsURL        string `json:"docs_url"`
+	ProjectURL     string `json:"project_url"`
+}
+
+// AppLicence is an app's licence.
+type AppLicence struct {
+	// The SPDX identifier where there is one.
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+// AppMinimums is what a plan must have at least to run an app.
+type AppMinimums struct {
+	VCPU     int `json:"vcpu"`
+	MemoryMB int `json:"memory_mb"`
+	DiskGB   int `json:"disk_gb"`
+}
+
+// AppPort is a port an app listens on.
+type AppPort struct {
+	Port int `json:"port"`
+	// One of: tcp.
+	Protocol string `json:"protocol"`
+	Purpose  string `json:"purpose"`
+	// The port of a `first_visitor` app's admin page, limited to your
+	// address until opened.
+	AdminPage bool `json:"admin_page"`
+}
+
+// AppSettings are the settings for CreateInstanceRequest.AppSlug. Every
+// value is checked strictly before it reaches the instance.
+type AppSettings struct {
+	// The administrator's email address, at most 254 characters. Required
+	// when the app's AdminEmailRequired (422 APP_ADMIN_EMAIL_REQUIRED).
+	AdminEmail *string `json:"admin_email,omitempty"`
+	// For apps with DomainSupported: the host name the app will be served
+	// at, at most 253 characters (422 APP_DOMAIN_NOT_SUPPORTED otherwise).
+	Domain *string `json:"domain,omitempty"`
+	// The public IPv4 address, or a /16 to /32 range, that a `first_visitor`
+	// app's admin page and SSH answer until it is opened, so nobody else can
+	// claim the admin account first. Left out, the address the request comes
+	// from is used; when that is unknown or private the create is refused
+	// (APP_ADMIN_ACCESS_REQUIRED). Set it explicitly when calling from a
+	// server or CI rather than your own machine.
+	AdminAccessCIDR *string `json:"admin_access_cidr,omitempty"`
+	// In a VPC subnet only: give the instance a static NAT public address
+	// once it runs (billed as a static IP). The address opens nothing by
+	// itself: Pantech never changes subnet rules, so add the rules
+	// InstanceApp.RequiredSubnetRules lists yourself or with
+	// Instances.AddAppSubnetRules.
+	PublicIP *bool `json:"public_ip,omitempty"`
+}
+
+// InstanceApp is the one-click app installed on an instance.
+type InstanceApp struct {
+	InstanceID string `json:"instance_id"`
+	AppSlug    string `json:"app_slug"`
+	AppName    string `json:"app_name"`
+	AppVersion string `json:"app_version"`
+	// One of the AppAdminMode constants.
+	AdminMode string `json:"admin_mode"`
+	// The login Pantech created; nil when the app logs in by email or has
+	// no username.
+	AdminUsername *string `json:"admin_username"`
+	AdminEmail    *string `json:"admin_email"`
+	Domain        *string `json:"domain"`
+	// Where the app answers, once installed; nil until the instance has an
+	// address.
+	URL *string `json:"url"`
+	// The generated password can still be shown, once.
+	PasswordAvailable bool `json:"password_available"`
+	PasswordShown     bool `json:"password_shown"`
+	// Your address, which SSH and a locked admin page answer.
+	AdminAccessCIDR *string `json:"admin_access_cidr"`
+	// The admin page answers everyone (always true for `preseeded` apps).
+	AdminOpen bool `json:"admin_open"`
+	// Pantech created and manages this instance's own firewall for the app.
+	// Always false in a VPC subnet, whose rules are yours.
+	FirewallManaged bool `json:"firewall_managed"`
+	// In a VPC with PublicIP: `pending` until the instance runs, then
+	// `requested` once the static NAT address is asked for; `failed` if it
+	// could not be done (add an address yourself). `none` otherwise. The
+	// address opens nothing by itself: see RequiredSubnetRules. One of:
+	// none, pending, requested, failed.
+	PublicIPState  string            `json:"public_ip_state"`
+	Ports          []InstanceAppPort `json:"ports"`
+	InstallMinutes int               `json:"install_minutes"`
+	DocsURL        *string           `json:"docs_url"`
+	InstanceState  *string           `json:"instance_state"`
+	// The VPC subnet the instance is in; nil outside a VPC.
+	SubnetID *string `json:"subnet_id"`
+	// VPC only: AppSubnetAccessConfiguredByCustomer when the subnet already
+	// admits every rule in RequiredSubnetRules, AppSubnetAccessNotConfigured
+	// otherwise (or when the subnet's rules could not be read). Pantech never
+	// changes subnet rules by itself. Nil outside a VPC.
+	SubnetAccess *string `json:"subnet_access"`
+	// VPC only: the ingress rules the app needs on its subnet. A subnet rule
+	// admits traffic to every server in the subnet, not only this one. Add
+	// the missing ones yourself (FirewallRules.Create) or with
+	// Instances.AddAppSubnetRules. Nil outside a VPC.
+	RequiredSubnetRules []InstanceAppSubnetRule `json:"required_subnet_rules"`
+	// The subnet rules Pantech added at your request with
+	// Instances.AddAppSubnetRules; they are removed when the instance is
+	// deleted. Empty when none.
+	AddedSubnetRuleIDs []string `json:"added_subnet_rule_ids"`
+}
+
+// App subnet access states (InstanceApp.SubnetAccess).
+const (
+	// Some rule in InstanceApp.RequiredSubnetRules is not in place yet, or
+	// the subnet's rules could not be read.
+	AppSubnetAccessNotConfigured = "not_configured"
+	// The subnet already admits every rule the app needs.
+	AppSubnetAccessConfiguredByCustomer = "configured_by_customer"
+)
+
+// InstanceAppSubnetRule is an ingress rule a one-click app in a VPC subnet
+// needs on its subnet. Such a rule admits traffic to every server in the
+// subnet.
+type InstanceAppSubnetRule struct {
+	// A suggested free rule number (from 5000); nil when the subnet already
+	// admits this rule.
+	Number *int `json:"number"`
+	// One of: ingress.
+	Direction string `json:"direction"`
+	// One of: tcp.
+	Protocol  string `json:"protocol"`
+	PortStart int    `json:"port_start"`
+	PortEnd   int    `json:"port_end"`
+	// The CIDR the rule admits: `0.0.0.0/0` or your address.
+	Source string `json:"source"`
+	// One of: allow.
+	Action string `json:"action"`
+	// What the port is for, such as `SSH` or `Web`.
+	Purpose string `json:"purpose"`
+	// The subnet already admits this traffic: an allow rule covers it and no
+	// lower-numbered deny rule takes any of its source first.
+	Present bool `json:"present"`
+}
+
+// AddAppSubnetRulesRequest is the body of Instances.AddAppSubnetRules.
+type AddAppSubnetRulesRequest struct {
+	// Must be true: you confirm the rules admit traffic to every server in
+	// the subnet, not only the app's. Always sent; false is refused with 422
+	// SUBNET_WIDE_ACKNOWLEDGEMENT_REQUIRED.
+	AcknowledgeSubnetWide bool `json:"acknowledge_subnet_wide"`
+}
+
+// InstanceAppPort is a firewall rule Pantech made for an app.
+type InstanceAppPort struct {
+	Port    int    `json:"port"`
+	Purpose string `json:"purpose"`
+	// Who the rule admits: `0.0.0.0/0` or your address.
+	Source string `json:"source"`
+}
+
+// AppCredentials is a `preseeded` app's generated administrator login,
+// returned once by Instances.RevealAppCredentials. String and GoString never
+// print the password.
+type AppCredentials struct {
+	// The login; nil when the app logs in by email (use the admin email).
+	Username *string `json:"username"`
+	// The generated password. Shown once: store it in a password manager now,
+	// then change it inside the app.
+	Password string  `json:"password"`
+	URL      *string `json:"url"`
+}
+
+// String describes the credentials without the password.
+func (a AppCredentials) String() string {
+	return "pantech.AppCredentials{Username: " + derefOr(a.Username, "") + ", Password: " + redactedIfSet(&a.Password) + "}"
+}
+
+// GoString hides the password from %#v too.
+func (a AppCredentials) GoString() string { return a.String() }
+
+// Pantech Tunnel.
+
+// Tunnel statuses (Tunnel.Status).
+const (
+	TunnelStatusOnline    = "online"
+	TunnelStatusOffline   = "offline"
+	TunnelStatusTakenDown = "taken_down"
+)
+
+// Tunnel custom domain statuses (TunnelCustomDomain.Status).
+const (
+	TunnelDomainStatusPendingVerification = "pending_verification"
+	TunnelDomainStatusVerified            = "verified"
+	TunnelDomainStatusFailed              = "failed"
+)
+
+// Tunnel credential statuses (TunnelCredential.Status).
+const (
+	TunnelCredentialStatusPendingEnrollment = "pending_enrollment"
+	TunnelCredentialStatusActive            = "active"
+	TunnelCredentialStatusRevoked           = "revoked"
+)
+
+// Tunnel is a public HTTPS address that forwards to a service on your own
+// machine through the tunnel client.
+type Tunnel struct {
+	// `tun_…`.
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Hostname string `json:"hostname"`
+	// The public HTTPS address.
+	URL         string `json:"url"`
+	Description string `json:"description"`
+	// One of the TunnelStatus constants: `online` while a client is
+	// connected.
+	Status string `json:"status"`
+	// Why Pantech took the tunnel down; nil otherwise.
+	TakedownReason   *string               `json:"takedown_reason"`
+	Connections      []TunnelConnection    `json:"connections"`
+	LastSeenAt       *time.Time            `json:"last_seen_at"`
+	TrafficThisMonth TunnelTraffic         `json:"traffic_this_month"`
+	CustomDomains    []TunnelDomainSummary `json:"custom_domains"`
+	// The client command that serves this tunnel, such as
+	// `pantech-tunnel http 3000 --name myapp`.
+	RunCommand string    `json:"run_command"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// TunnelConnection is one connected tunnel client.
+type TunnelConnection struct {
+	// The edge the client is connected to.
+	Edge          string  `json:"edge"`
+	ClientVersion *string `json:"client_version"`
+	OS            *string `json:"os"`
+	Arch          *string `json:"arch"`
+	// The client's public IP address.
+	ClientAddress *string   `json:"client_address"`
+	ConnectedAt   time.Time `json:"connected_at"`
+}
+
+// TunnelTraffic is a tunnel's traffic this month.
+type TunnelTraffic struct {
+	BytesIn  int64 `json:"bytes_in"`
+	BytesOut int64 `json:"bytes_out"`
+	Requests int64 `json:"requests"`
+}
+
+// TunnelDomainSummary is a custom domain as a Tunnel lists it.
+type TunnelDomainSummary struct {
+	ID       string `json:"id"`
+	Hostname string `json:"hostname"`
+	// One of the TunnelDomainStatus constants.
+	Status string `json:"status"`
+	// Verified with a certificate attached: the edges serve it.
+	Serving bool `json:"serving"`
+}
+
+// CreateTunnelRequest creates a tunnel.
+type CreateTunnelRequest struct {
+	// At most 40 characters; a random name when left out. It becomes part
+	// of the tunnel's host name.
+	Name *string `json:"name,omitempty"`
+	// At most 255 characters.
+	Description *string `json:"description,omitempty"`
+}
+
+// UpdateTunnelRequest changes a tunnel's description.
+type UpdateTunnelRequest struct {
+	// At most 255 characters; "" clears it.
+	Description string `json:"description"`
+}
+
+// TunnelCustomDomain is one of your own host names served by a tunnel.
+type TunnelCustomDomain struct {
+	// `tud_…`.
+	ID       string `json:"id"`
+	TunnelID string `json:"tunnel_id"`
+	Hostname string `json:"hostname"`
+	// One of the TunnelDomainStatus constants.
+	Status  string `json:"status"`
+	Serving bool   `json:"serving"`
+	// The DNS records to create at your DNS provider, and whether each was
+	// found.
+	Records []TunnelDNSRecord `json:"records"`
+	// The certificate served for the host name; nil until one is attached.
+	CertificateID          *string    `json:"certificate_id"`
+	VerifiedAt             *time.Time `json:"verified_at"`
+	VerificationDeadlineAt *time.Time `json:"verification_deadline_at"`
+	CreatedAt              time.Time  `json:"created_at"`
+}
+
+// TunnelDNSRecord is a DNS record a tunnel custom domain needs.
+type TunnelDNSRecord struct {
+	// One of: CNAME, TXT.
+	Type  string `json:"type"`
+	Name  string `json:"name"`
+	Value string `json:"value"`
+	// The record was found in DNS at the last check.
+	Found bool `json:"found"`
+}
+
+// AddTunnelDomainRequest adds a custom domain to a tunnel.
+type AddTunnelDomainRequest struct {
+	// The host name, such as `app.example.com`, at most 253 characters.
+	Hostname string `json:"hostname"`
+	// Optional: an issued certificate covering the host name, `cert_…`.
+	CertificateID *string `json:"certificate_id,omitempty"`
+}
+
+// UpdateTunnelDomainRequest sets or removes a custom domain's certificate.
+type UpdateTunnelDomainRequest struct {
+	// An issued certificate covering the host name, `cert_…`; nil (sent as
+	// null) removes the certificate and the edges stop serving the domain.
+	CertificateID *string `json:"certificate_id"`
+}
+
+// TunnelCredential is a credential the tunnel client signs in with. It
+// reaches every tunnel of the organization and nothing else.
+type TunnelCredential struct {
+	// `tuc_…`.
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// One of the TunnelCredentialStatus constants.
+	Status string `json:"status"`
+	// When an unused enrollment code stops working; nil otherwise.
+	EnrollmentExpiresAt *time.Time `json:"enrollment_expires_at"`
+	LastUsedAt          *time.Time `json:"last_used_at"`
+	CreatedAt           time.Time  `json:"created_at"`
+	RevokedAt           *time.Time `json:"revoked_at"`
+}
+
+// CreateTunnelCredentialRequest creates a tunnel credential.
+type CreateTunnelCredentialRequest struct {
+	// 1 to 64 characters, such as the machine it is for.
+	Name string `json:"name"`
+	// True (recommended) returns a one-time login code, valid 15 minutes,
+	// for `pantech-tunnel login --code …` on the machine itself, instead of
+	// the long-lived secret: the secret then never leaves that machine.
+	Enrollment *bool `json:"enrollment,omitempty"`
+}
+
+// CreatedTunnelCredential is a new tunnel credential with its secret or
+// enrollment code, shown only in this answer. String and GoString never
+// print the secret, the code or the login command (which holds the code).
+type CreatedTunnelCredential struct {
+	TunnelCredential
+	// `ptc_…`, shown only here; nil with Enrollment.
+	Secret *string `json:"secret"`
+	// `XXXXX-XXXXX`, shown only here and valid 15 minutes; nil without
+	// Enrollment.
+	EnrollmentCode *string `json:"enrollment_code"`
+	// A command that logs a machine in. With Enrollment it carries the
+	// one-time code. For a secret it never carries the secret: it reads it
+	// from the PANTECH_TUNNEL_CREDENTIAL environment variable and pipes it to
+	// `pantech-tunnel login --credential -`, so the secret stays out of shell
+	// history and the process list. String still hides it.
+	LoginCommand string `json:"login_command"`
+}
+
+// String describes the credential without its secret or enrollment code.
+func (c CreatedTunnelCredential) String() string {
+	return "pantech.CreatedTunnelCredential{ID: " + c.ID + ", Name: " + c.Name + ", Status: " + c.Status +
+		", Secret: " + redactedIfSet(c.Secret) + ", EnrollmentCode: " + redactedIfSet(c.EnrollmentCode) +
+		", LoginCommand: " + redactedIfSet(&c.LoginCommand) + "}"
+}
+
+// GoString hides the secret and the enrollment code from %#v too.
+func (c CreatedTunnelCredential) GoString() string { return c.String() }
+
+// TunnelSummary is the organization's tunnel usage this billing period,
+// the edges and the prices.
+type TunnelSummary struct {
+	// The domain tunnel host names are made under.
+	Domain string       `json:"domain"`
+	Edges  []TunnelEdge `json:"edges"`
+	// Where to download the tunnel client; nil when not published.
+	ClientDownloadURL *string   `json:"client_download_url"`
+	PeriodStart       time.Time `json:"period_start"`
+	PeriodEnd         time.Time `json:"period_end"`
+	Tunnels           int       `json:"tunnels"`
+	FreeTunnels       int       `json:"free_tunnels"`
+	BillableTunnels   int       `json:"billable_tunnels"`
+	MaxTunnels        int       `json:"max_tunnels"`
+	DataBytes         int64     `json:"data_bytes"`
+	FreeDataBytes     int64     `json:"free_data_bytes"`
+	BillableDataBytes int64     `json:"billable_data_bytes"`
+	// Billing is not set up: tunnels stop at the free data.
+	DataCapped bool `json:"data_capped"`
+	// Browsers see a warning page before a tunnel's site.
+	Interstitial bool `json:"interstitial"`
+	// The current prices in the organization's currency; nil while tunnels
+	// are not priced.
+	Prices *TunnelPrices `json:"prices"`
+}
+
+// TunnelEdge is an edge the tunnel client connects to.
+type TunnelEdge struct {
+	ID      string `json:"id"`
+	Address string `json:"address"`
+}
+
+// TunnelPrices are the prices of tunnels beyond the free allowance.
+type TunnelPrices struct {
+	// One of: NGN, USD.
+	Currency string `json:"currency"`
+	// One tunnel beyond the free one for a month, in minor units.
+	ExtraTunnelMonthlyMinor int64 `json:"extra_tunnel_monthly_minor"`
+	// One GB beyond the free data, in millionths of a minor unit.
+	DataPerGBMicros int64 `json:"data_per_gb_micros"`
+}
+
+// Load balancer security.
+
+// WAF modes (LoadBalancerWAF.Mode).
+const (
+	WAFModeOff    = "off"
+	WAFModeDetect = "detect"
+	WAFModeBlock  = "block"
+)
+
+// LoadBalancerSecurity is a load balancer's security settings (`https`
+// appliance load balancers only). In an answer every field is present; in a
+// request anything left out is switched off, so send the whole
+// configuration.
+//
+// Order on every request: the source allow-list (CIDRList plus CIDRPresets)
+// on the connection's own address; the visitor's address from a trusted
+// proxy's header; then IPDeny, Geo and RateLimits on the visitor's address
+// (IPAllow exempts addresses from Geo and RateLimits); then the WAF.
+type LoadBalancerSecurity struct {
+	// The web application firewall, a paid add-on billed per load balancer
+	// per hour while it is on.
+	WAF *LoadBalancerWAF `json:"waf,omitempty"`
+	// At most 10; free.
+	RateLimits []LoadBalancerRateLimit `json:"rate_limits,omitempty"`
+	// IPv4 addresses or blocks (at most 500) that Geo and RateLimits never
+	// refuse. They still go through the WAF.
+	IPAllow []string `json:"ip_allow,omitempty"`
+	// IPv4 addresses or blocks (at most 500) always refused (403, reason
+	// `ip_denied`).
+	IPDeny []string `json:"ip_deny,omitempty"`
+	// Country rules, part of the WAF add-on.
+	Geo *LoadBalancerGeoRules `json:"geo,omitempty"`
+	// Proxies in front of the load balancer whose header carries the
+	// visitor's address.
+	TrustedProxies *LoadBalancerTrustedProxies `json:"trusted_proxies,omitempty"`
+	// Managed ranges added to the connection allow-list and the appliance's
+	// firewall, kept current by the platform. One of: cloudflare.
+	CIDRPresets []string `json:"cidr_presets,omitempty"`
+}
+
+// LoadBalancerWAF is the web application firewall: the OWASP Core Rule Set,
+// inspected on the load balancer. Start with `detect`, read the WAF events,
+// add Exclusions for false positives, then switch to `block`.
+type LoadBalancerWAF struct {
+	// One of the WAFMode constants: `detect` matches and records but never
+	// refuses; `block` refuses a request the rules flag (403).
+	Mode string `json:"mode,omitempty"`
+	// The Core Rule Set paranoia level, 1 (default) to 4. Higher levels
+	// catch more and flag more ordinary traffic.
+	Paranoia int `json:"paranoia,omitempty"`
+	// In `block` mode, answer 503 when the WAF engine does not answer. The
+	// default, false, lets requests through uninspected.
+	FailClosed bool `json:"fail_closed,omitempty"`
+	// How much of a request body is inspected, 1 to 64 KiB (default 16).
+	BodyInspectLimitKB int `json:"body_inspect_limit_kb,omitempty"`
+	// Rules switched off everywhere (at most 100), such as 942190.
+	DisabledRuleIDs []int `json:"disabled_rule_ids,omitempty"`
+	// Rules switched off for paths starting with a prefix (at most 50).
+	Exclusions []LoadBalancerWAFExclusion `json:"exclusions,omitempty"`
+}
+
+// LoadBalancerWAFExclusion switches rules off for one path prefix.
+type LoadBalancerWAFExclusion struct {
+	// Starts with `/`; at most 128 characters.
+	PathPrefix string `json:"path_prefix"`
+	// At most 50.
+	RuleIDs []int `json:"rule_ids"`
+}
+
+// LoadBalancerRateLimit limits requests from one visitor address (or
+// address and path) over a sliding window.
+type LoadBalancerRateLimit struct {
+	// Only requests whose path starts with this; nil is every path.
+	PathPrefix *string `json:"path_prefix,omitempty"`
+	// Requests allowed per window, 1 to 100000.
+	Requests int `json:"requests"`
+	// The window, 1 to 3600 seconds.
+	WindowSeconds int `json:"window_seconds"`
+	// `ip` (default) counts per visitor address; `ip_path` per address and
+	// path. One of: ip, ip_path.
+	Key string `json:"key,omitempty"`
+	// `429` (default) answers 429 with Retry-After; `deny` answers 403. One
+	// of: 429, deny.
+	Action string `json:"action,omitempty"`
+}
+
+// LoadBalancerGeoRules are country rules by the visitor's address. Set at
+// most one list.
+type LoadBalancerGeoRules struct {
+	// ISO 3166-1 alpha-2 codes (at most 60) refused (403, reason
+	// `country_blocked`).
+	BlockCountries []string `json:"block_countries,omitempty"`
+	// ISO 3166-1 alpha-2 codes (at most 60); every other country is refused.
+	AllowCountries []string `json:"allow_countries,omitempty"`
+}
+
+// LoadBalancerTrustedProxies are the proxies in front of a load balancer
+// whose header carries the visitor's address. The header is read only from
+// connections that come from them.
+type LoadBalancerTrustedProxies struct {
+	// `cloudflare` trusts Cloudflare's ranges (kept current, header
+	// `CF-Connecting-IP` by default); `none` (default) trusts only CIDRs.
+	// One of: none, cloudflare.
+	Preset string `json:"preset,omitempty"`
+	// Your own proxies' IPv4 addresses or blocks (at most 20).
+	CIDRs []string `json:"cidrs,omitempty"`
+	// The header the visitor's address is in. One of: CF-Connecting-IP,
+	// X-Forwarded-For, X-Real-IP, True-Client-IP.
+	Header *string `json:"header,omitempty"`
+}
+
+// LoadBalancerWAFStatus is the state of a load balancer's WAF engine.
+type LoadBalancerWAFStatus struct {
+	// `off`; `pending` until the engine is first seen; `active`; or
+	// `degraded` while it does not answer. One of: off, pending, active,
+	// degraded.
+	State           string     `json:"state"`
+	ReportedAt      *time.Time `json:"reported_at"`
+	EngineDownSince *time.Time `json:"engine_down_since"`
+}
+
+// IPPreset is a managed set of address ranges, such as Cloudflare's.
+type IPPreset struct {
+	Name  string   `json:"name"`
+	CIDRs []string `json:"cidrs"`
+	// When the ranges last changed.
+	UpdatedAt *time.Time `json:"updated_at"`
+	// Where they are published.
+	Source string `json:"source"`
+}
+
+// WAFEvent is one request the WAF matched.
+type WAFEvent struct {
+	ID         string    `json:"id"`
+	OccurredAt time.Time `json:"occurred_at"`
+	RuleID     int       `json:"rule_id"`
+	Severity   string    `json:"severity"`
+	Message    string    `json:"message"`
+	// The request's path and query, cut at 512 characters.
+	URI      string  `json:"uri"`
+	ClientIP *string `json:"client_ip"`
+	// One of: blocked, detected.
+	Action string `json:"action"`
+	// The id a blocked visitor was shown.
+	RequestID *string `json:"request_id"`
+}
+
+// Rate card.
+
+// RateCard is every public price: meters, plans and the fixed amounts.
+type RateCard struct {
+	// Hours in the month monthly prices assume: 730.
+	NominalMonthHours int `json:"nominal_month_hours"`
+	// VAT added to monthly bills: 750 is 7.5%.
+	VATRateBasisPoints int `json:"vat_rate_basis_points"`
+	// Always false: prices are before VAT.
+	PricesIncludeVAT      bool                    `json:"prices_include_vat"`
+	Meters                []RateCardMeter         `json:"meters"`
+	Plans                 []RateCardPlan          `json:"plans"`
+	ApplianceLoadBalancer []PricingCurrencyAmount `json:"appliance_load_balancer"`
+	// Hosted DNS zones that are free.
+	DNSFreeZones                int                     `json:"dns_free_zones"`
+	KubernetesControlPlaneMinor int64                   `json:"kubernetes_control_plane_minor"`
+	ObjectStorageMonthlyMinimum []PricingCurrencyAmount `json:"object_storage_monthly_minimum"`
+}
+
+// RateCardMeter is one billing meter and its prices.
+type RateCardMeter struct {
+	Meter string `json:"meter"`
+	// `compute`, `block_storage`, `networking`, `dns`, `object_storage`,
+	// `databases`, `functions` or another product.
+	Product string `json:"product"`
+	Name    string `json:"name"`
+	// `charge`, or `credit` for a discount (negative amounts).
+	Kind string `json:"kind"`
+	// The quantity of ReferenceUnit the reference price is for.
+	ReferenceQuantity int64 `json:"reference_quantity"`
+	// What ReferenceQuantity is, such as `GB-month`.
+	ReferenceUnit string               `json:"reference_unit"`
+	Prices        []RateCardMeterPrice `json:"prices"`
+}
+
+// RateCardMeterPrice is a meter's price in one currency.
+type RateCardMeterPrice struct {
+	Currency string `json:"currency"`
+	Priced   bool   `json:"priced"`
+	// One unit, in millionths of a minor unit.
+	UnitPriceMicros       *int64 `json:"unit_price_micros"`
+	ReferenceAmountMicros *int64 `json:"reference_amount_micros"`
+	ReferenceAmountMinor  *int64 `json:"reference_amount_minor"`
+}
+
+// RateCardPlan is a plan and its monthly prices.
+type RateCardPlan struct {
+	Slug     string              `json:"slug"`
+	Name     string              `json:"name"`
+	VCPU     int                 `json:"vcpu"`
+	MemoryMB int                 `json:"memory_mb"`
+	DiskGB   int                 `json:"disk_gb"`
+	Prices   []RateCardPlanPrice `json:"prices"`
+}
+
+// RateCardPlanPrice is a plan's monthly prices in one currency.
+type RateCardPlanPrice struct {
+	Currency                   string        `json:"currency"`
+	Server                     PricingAmount `json:"server"`
+	ServerWithoutPublicAddress PricingAmount `json:"server_without_public_address"`
+	KubernetesNode             PricingAmount `json:"kubernetes_node"`
 }
