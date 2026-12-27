@@ -154,6 +154,14 @@ func TestRoutesThatDoNotReplayAreNotRetried(t *testing.T) {
 			_, err := c.Migrate.CreateAgentEnrollment(ctx, "ccn_1")
 			return err
 		},
+		"POST /instances/{id}/app/credentials": func(c *Client) error {
+			_, err := c.Instances.RevealAppCredentials(ctx, "vm_1")
+			return err
+		},
+		"POST /tunnel-credentials": func(c *Client) error {
+			_, err := c.Tunnels.CreateCredential(ctx, CreateTunnelCredentialRequest{Name: "laptop", Enrollment: Ptr(true)})
+			return err
+		},
 	}
 	for name, call := range calls {
 		for _, code := range []int{500, 502, 503, 504} {

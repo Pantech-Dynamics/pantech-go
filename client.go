@@ -28,7 +28,7 @@ import (
 )
 
 // Version is this SDK's version. It goes into the default User-Agent.
-const Version = "0.16.0"
+const Version = "0.17.0"
 
 // DefaultBaseURL is the production public API. Every path is relative to it.
 const DefaultBaseURL = "https://api.pantechdynamics.com/public/v1"
@@ -60,6 +60,8 @@ type Client struct {
 	Me                  *MeService
 	Billing             *BillingService
 	Catalog             *CatalogService
+	Images              *ImagesService
+	Apps                *AppsService
 	Instances           *InstancesService
 	Networks            *NetworksService
 	Subnets             *SubnetsService
@@ -68,6 +70,7 @@ type Client struct {
 	PortForwardingRules *PortForwardingRulesService
 	SecurityGroups      *SecurityGroupsService
 	LoadBalancers       *LoadBalancersService
+	Tunnels             *TunnelsService
 	Volumes             *VolumesService
 	Snapshots           *SnapshotsService
 	Databases           *DatabasesService
@@ -195,6 +198,8 @@ func NewClient(opts ...Option) (*Client, error) {
 	c.Me = &MeService{c}
 	c.Billing = &BillingService{c}
 	c.Catalog = &CatalogService{c}
+	c.Images = &ImagesService{c}
+	c.Apps = &AppsService{c}
 	c.Instances = &InstancesService{c}
 	c.Networks = &NetworksService{c}
 	c.Subnets = &SubnetsService{c}
@@ -203,6 +208,7 @@ func NewClient(opts ...Option) (*Client, error) {
 	c.PortForwardingRules = &PortForwardingRulesService{c}
 	c.SecurityGroups = &SecurityGroupsService{c}
 	c.LoadBalancers = &LoadBalancersService{c}
+	c.Tunnels = &TunnelsService{c}
 	c.Volumes = &VolumesService{c}
 	c.Snapshots = &SnapshotsService{c}
 	c.Databases = &DatabasesService{c}
@@ -284,14 +290,19 @@ func WithNoRetry() RequestOption {
 // raw body.
 //
 // POST, PUT, PATCH and DELETE carry an Idempotency-Key, the same one on every
-// retry; Goals.Draft, which makes nothing, sends none. Network errors, 429
+// retry; Goals.Draft, which makes nothing, and
+// Instances.RevealAppCredentials, whose answer is never replayed, send none.
+// The API does not require the key on DELETE, but the SDK still sends one, so
+// a retried delete is answered from the API's idempotency record instead of
+// being acted on again. Network errors, 429
 // (after Retry-After), 500, 502, 503 and 504 are retried with jittered
 // backoff, except on the routes the API does not replay
 // (creating or deleting an SSH key, opening an instance console, rotating an
 // instance's Dynamic IP, testing, deleting, rotating the secret of or
-// redelivering a webhook, and non-replaying object storage actions such as
+// redelivering a webhook, non-replaying object storage actions such as
 // creating or revoking an access key, emptying a bucket, copying or deleting
-// objects, or starting/completing a multipart upload), which are retried only
+// objects, or starting/completing a multipart upload, revealing a one-click
+// app's password, and creating a tunnel credential), which are retried only
 // on 429. A non-2xx answer is returned as an *Error.
 func (c *Client) Do(ctx context.Context, method, path string, query url.Values, body, out any, opts ...RequestOption) error {
 	var ro requestOptions

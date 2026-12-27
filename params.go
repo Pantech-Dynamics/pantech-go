@@ -3,6 +3,7 @@ package pantech
 import (
 	"net/url"
 	"strconv"
+	"time"
 )
 
 // PageParams are the query parameters of the paging of lists that take no filters. Zero values are left out.
@@ -64,6 +65,8 @@ func (p *ListPlansParams) values() url.Values {
 // DiskOfferingQuoteParams are the query parameters of disk offering quote. Zero values are left out.
 type DiskOfferingQuoteParams struct {
 	SizeGB int
+	// `NGN` or `USD`; your organization's currency when left out.
+	Currency string
 }
 
 func (p *DiskOfferingQuoteParams) values() url.Values {
@@ -73,6 +76,91 @@ func (p *DiskOfferingQuoteParams) values() url.Values {
 	}
 	if p.SizeGB != 0 {
 		v.Set("size_gb", strconv.Itoa(p.SizeGB))
+	}
+	if p.Currency != "" {
+		v.Set("currency", p.Currency)
+	}
+	return v
+}
+
+// ListDiskOfferingsParams are the query parameters of list disk offerings. Zero values are left out.
+type ListDiskOfferingsParams struct {
+	// `NGN` or `USD`; your organization's currency when left out.
+	Currency string
+}
+
+func (p *ListDiskOfferingsParams) values() url.Values {
+	v := url.Values{}
+	if p == nil {
+		return v
+	}
+	if p.Currency != "" {
+		v.Set("currency", p.Currency)
+	}
+	return v
+}
+
+// ListImagesParams are the query parameters of list images. Zero values are left out.
+type ListImagesParams struct {
+	// `public` lists the catalogue, `private` your organization's custom
+	// images, `all` (the default) both. One of the ImageVisibility constants.
+	Visibility string
+}
+
+func (p *ListImagesParams) values() url.Values {
+	v := url.Values{}
+	if p == nil {
+		return v
+	}
+	if p.Visibility != "" {
+		v.Set("visibility", p.Visibility)
+	}
+	return v
+}
+
+// ListWAFEventsParams are the query parameters of list load balancer WAF events. Zero values are left out.
+type ListWAFEventsParams struct {
+	// Events per page, 1 to 200; 50 when left out.
+	Limit int
+	// The previous page's `next_cursor`, with the same filters.
+	Cursor string
+	// Only `blocked` or only `detected` events.
+	Action string
+	// Only this rule's matches, such as 942100.
+	RuleID int
+	// Only this visitor's address (IPv4 or IPv6).
+	ClientIP string
+	// Only events at or after this time.
+	Since time.Time
+	// Only events before this time.
+	Until time.Time
+}
+
+func (p *ListWAFEventsParams) values() url.Values {
+	v := url.Values{}
+	if p == nil {
+		return v
+	}
+	if p.Limit != 0 {
+		v.Set("limit", strconv.Itoa(p.Limit))
+	}
+	if p.Cursor != "" {
+		v.Set("cursor", p.Cursor)
+	}
+	if p.Action != "" {
+		v.Set("action", p.Action)
+	}
+	if p.RuleID != 0 {
+		v.Set("rule_id", strconv.Itoa(p.RuleID))
+	}
+	if p.ClientIP != "" {
+		v.Set("client_ip", p.ClientIP)
+	}
+	if !p.Since.IsZero() {
+		v.Set("since", p.Since.UTC().Format(time.RFC3339))
+	}
+	if !p.Until.IsZero() {
+		v.Set("until", p.Until.UTC().Format(time.RFC3339))
 	}
 	return v
 }

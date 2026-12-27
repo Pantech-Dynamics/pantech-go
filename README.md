@@ -15,7 +15,7 @@ billing, usage, and moving from another cloud.
 - Writes carry an `Idempotency-Key` that is reused when a request is retried, so a retry never
   makes a change twice.
 - Errors are typed (`*pantech.Error`) with the API's stable problem code.
-- Lists are Go 1.23 iterators; asynchronous changes have waiting helpers.
+- Lists are Go iterators (`iter.Seq2`); asynchronous changes have waiting helpers.
 - No dependencies outside the standard library.
 
 ## Install
@@ -24,7 +24,7 @@ billing, usage, and moving from another cloud.
 go get github.com/Pantech-Dynamics/pantech-go
 ```
 
-Go 1.23 or newer.
+Go 1.26 or newer (the SDK supports the two most recent Go releases).
 
 ## Quickstart
 
@@ -88,9 +88,10 @@ a `Client` does not show it. `c.Me.Get(ctx)` describes the key; `c.Me.Revoke(ctx
 `c.PortForwardingRules`, `c.SecurityGroups`, `c.LoadBalancers`, `c.Volumes`, `c.Snapshots`,
 `c.Databases`, `c.Kubernetes`, `c.ObjectStorage`, `c.Buckets`, `c.SSHKeys`, `c.Webhooks`,
 `c.Migrate`, `c.DNS`, `c.Domains`, `c.Registry`, `c.Functions`, `c.IAM`, `c.Certificates`,
-`c.ResourceMap`, `c.Goals`, `c.Operations`,
-`c.Catalog` (regions, plans, images, disk offerings, database engines, Kubernetes versions, price
-estimates), `c.Billing` (credit, receipts, usage, FOCUS cost export) and `c.Me`.
+`c.ResourceMap`, `c.Goals`, `c.Operations`, `c.Images` (catalogue and custom images), `c.Apps`
+(one-click apps), `c.Tunnels` (Pantech Tunnel),
+`c.Catalog` (regions, plans, disk offerings, database engines, Kubernetes versions, the rate card
+and price estimates), `c.Billing` (credit, receipts, usage, FOCUS cost export) and `c.Me`.
 
 Request types follow the API's field names. Optional fields are pointers, and a nil field is not
 sent; `pantech.Ptr` sets one inline:
@@ -693,11 +694,213 @@ if err != nil {
 default tolerance is 5 minutes, and during the 24 hours after a secret rotation either `v1` value
 verifies. `pantech.SignWebhook` signs a body the same way, for testing your receiver.
 
+## Custom images and user data
+
+A custom image is a private image made from one of your servers, so new servers start with your
+software already installed instead of being set up from scratch each time. User data is a
+cloud-init script run on a new server's first boot, for the setup that differs per server. Both
+are available to organizations they are enabled for (403 `CUSTOM_IMAGES_NOT_ENABLED` or 422
+`USER_DATA_UNAVAILABLE` otherwise).
+
+Before you image a server, remove secrets and machine-specific files from it (SSH host keys, API
+tokens, shell history, cloud-init state): everything on the disk is copied into every server
+launched from the image. Then stop it, or image a snapshot of its main disk:
+
+```go
+acc, err := c.Images.Create(ctx, pantech.CreateImageRequest{
+	Name:        "web-golden-2026-12",
+	Description: pantech.Ptr("nginx + app runtime"),
+	Source:      pantech.ImageSource{InstanceID: pantech.Ptr("vm_123")}, // a stopped instance
+})
+if err != nil { ... }
+op, err := c.Operations.Wait(ctx, acc.OperationID, nil) // acc.ResourceID is the image's cimg_… id
+```
+
+Launch from it with `ImageID` (instead of `ImageSlug`), with first-boot user data. Send the script
+text itself, not base64; at most 10 KiB:
+
+```go
+order, err := c.Instances.Create(ctx, pantech.CreateInstanceRequest{
+	Name:     "web-2",
+	PlanSlug: "individual",
+	ImageID:  pantech.Ptr("cimg_123"),
+	SSHKeyID: "sshk_123",
+	UserData: pantech.Ptr("#cloud-config\nruncmd:\n  - systemctl enable --now myapp\n"),
+})
+```
+
+User data may hold secrets. The API keeps it encrypted only until the server is set up, never logs
+it and never returns it (`Instance.UserDataPresent` only says one was sent), and the SDK never
+prints it: `CreateInstanceRequest` and `RebuildRequest` hide it from `fmt` and logs. Prefer
+fetching secrets at boot from a secret store over writing them into user data. `Images.List(ctx,
+&pantech.ListImagesParams{Visibility: pantech.ImageVisibilityPrivate})` lists only your custom
+images. A stored image is billed per GiB-month at the snapshot rate until you delete it with
+`Images.Delete` (servers already launched from it keep running).
+
+| Error | What to do |
+|---|---|
+| `IMAGE_SOURCE_NOT_STOPPED` | Stop the instance, or image a snapshot of its main disk. |
+| `IMAGE_REFERENCE_CONFLICT` | Send `ImageSlug` or `ImageID`, not both. |
+| `IMAGE_NOT_IN_REGION` | Launch in the region the image was made in. |
+| `PLAN_TOO_SMALL_FOR_IMAGE` | Pick a plan whose disk is at least the image's `MinDiskGB`. |
+| `USER_DATA_TOO_LARGE` / `USER_DATA_UNRECOGNISED` / `USER_DATA_INVALID` | Send at most 10 KiB of plain text starting with `#cloud-config` or `#!`; check the YAML parses. |
+
+## One-click apps
+
+`c.Apps.List` is a catalogue of apps Pantech installs, pinned and tested, on a new server's first
+boot. Create the server with `AppSlug` and its `AppSettings`; the app's own image is used when
+`ImageSlug` is left out:
+
+```go
+app, _ := c.Apps.Get(ctx, "wordpress")
+order, err := c.Instances.Create(ctx, pantech.CreateInstanceRequest{
+	Name:     "blog",
+	PlanSlug: app.MinPlanSlug,
+	SSHKeyID: "sshk_123",
+	AppSlug:  pantech.Ptr(app.Slug),
+	AppSettings: &pantech.AppSettings{
+		AdminEmail: pantech.Ptr("you@example.com"), // required when app.AdminEmailRequired
+	},
+})
+```
+
+Apps come in two admin modes (`App.AdminMode`):
+
+- `preseeded`: installed with an administrator and a generated password. Read it **once** with
+  `Instances.RevealAppCredentials`; the API deletes it as it returns it (a second call is 410
+  `APP_CREDENTIALS_ALREADY_SHOWN`, and an unread password is deleted after 7 days). Store it in a
+  password manager and change it inside the app. The call is never retried and the returned value
+  never prints the password. AI app keys cannot call it (`APP_CREDENTIALS_NOT_FOR_AI_APPS`).
+- `first_visitor`: whoever opens the admin page first becomes its administrator. To make sure that
+  is you, the page answers only `AdminAccessCIDR` (your own public address, required for these
+  apps) until you have made your account; then call `Instances.OpenAppAdmin` to open it to
+  everyone. SSH stays limited to your address.
+
+`Instances.GetApp` shows the app's URL, admin state and the firewall rules Pantech made for it.
+
+## Managed Valkey
+
+Valkey is an in-memory key-value store, compatible with Redis clients, for caches, sessions and
+queues. Create one with `Engine: pantech.DatabaseEngineValkey` and choose what happens when it is
+full:
+
+```go
+order, err := c.Databases.Create(ctx, pantech.CreateDatabaseRequest{
+	Name: "cache", Engine: pantech.DatabaseEngineValkey, Version: "8",
+	PlanSlug: "db-small", ZoneID: "af-abj-1",
+	// noeviction (the default) refuses writes when full: safest for queues and sessions.
+	// allkeys-lru evicts the least recently used keys: right for a pure cache.
+	EvictionPolicy: pantech.Ptr(pantech.EvictionPolicyAllKeysLRU),
+})
+```
+
+`Database.ConnectionURI` is `rediss://<user>@<host>:6379/0` (TLS only), without the password:
+add it after the user name in your application's secret configuration. Change the policy later
+with `Databases.Update` (`EvictionPolicy`), applied within about 10 minutes with no restart. SQL
+features (logical databases, extensions, replicas, standby, pooling, point-in-time recovery)
+answer 422 `ENGINE_FEATURE_UNSUPPORTED` for Valkey.
+
+## Pantech Tunnel
+
+A tunnel gives a service on your own machine (a laptop, an office server, a device behind NAT) a
+public HTTPS address, `<name>.pfargotunnel.com` or your own domain, without opening an inbound
+port. The `pantech-tunnel` client on the machine connects out to Pantech's edges.
+
+```go
+tun, err := c.Tunnels.Create(ctx, pantech.CreateTunnelRequest{Name: pantech.Ptr("myapp")})
+// Sign the client in with a one-time code (recommended): the long-lived secret is created on
+// the machine itself and never passes through your scripts, logs or chat history.
+cred, err := c.Tunnels.CreateCredential(ctx, pantech.CreateTunnelCredentialRequest{
+	Name: "office-server", Enrollment: pantech.Ptr(true),
+})
+fmt.Println("On the machine, within 15 minutes:", cred.LoginCommand) // printing cred itself hides it
+fmt.Println("Then:", tun.RunCommand) // pantech-tunnel http 3000 --name myapp
+```
+
+The code and the secret are shown only in that answer, and the call is never retried (a repeat is
+409 `TUNNEL_CREDENTIAL_REPLAYED`): if the answer was lost, list the credentials and revoke the one
+that was never received. Revoke a credential with `Tunnels.RevokeCredential` when a machine is
+retired; its clients are disconnected within 15 seconds.
+
+To serve your own domain, add it, create the CNAME and TXT records it returns at your DNS host,
+verify, and attach an issued certificate:
+
+```go
+d, err := c.Tunnels.AddDomain(ctx, tun.ID, pantech.AddTunnelDomainRequest{Hostname: "app.example.com"})
+for _, r := range d.Records {
+	fmt.Println(r.Type, r.Name, r.Value) // create these records
+}
+d, err = c.Tunnels.VerifyDomain(ctx, tun.ID, d.ID) // 409 TUNNEL_DOMAIN_NOT_VERIFIED until DNS has them
+d, err = c.Tunnels.UpdateDomain(ctx, tun.ID, d.ID, pantech.UpdateTunnelDomainRequest{CertificateID: pantech.Ptr("cert_123")})
+```
+
+`Tunnels.Summary` shows this period's usage, the free allowance and prices. Tunnels are available
+to organizations they are enabled for (403 `TUNNELS_NOT_ENABLED` otherwise). Names that look like
+impersonation or phishing are refused (`TUNNEL_NAME_BLOCKED`), and tunnels used for abuse are taken
+down (`Tunnel.TakedownReason`).
+
+## Load balancer security
+
+`https` appliance load balancers can filter traffic before it reaches your servers. Settings are
+sent whole with `LoadBalancers.SetSecurity`: anything left out is switched off.
+
+```go
+_, err := c.LoadBalancers.SetSecurity(ctx, "lb_123", pantech.LoadBalancerSecurity{
+	// Start in detect mode: requests are matched and recorded, never refused.
+	WAF: &pantech.LoadBalancerWAF{Mode: pantech.WAFModeDetect},
+	// Slow down password guessing on the login page.
+	RateLimits: []pantech.LoadBalancerRateLimit{{PathPrefix: pantech.Ptr("/login"), Requests: 10, WindowSeconds: 60}},
+	IPDeny:     []string{"203.0.113.0/24"},
+	// Behind Cloudflare: trust its ranges and read the visitor's address from its header.
+	TrustedProxies: &pantech.LoadBalancerTrustedProxies{Preset: "cloudflare"},
+})
+```
+
+Read what the WAF matched with `LoadBalancers.AllWAFEvents` (it needs the write scope, since
+events hold visitors' addresses), add `Exclusions` for false positives on specific paths, then
+switch `Mode` to `WAFModeBlock`. The WAF and country rules are a paid add-on billed per hour while
+the WAF is on, and need a load balancer built for it (`Appliance.WAFCapable`; create it with
+`Security.WAF` set). Rate limits, IP lists, trusted proxies and `CIDRPresets` are free.
+`LoadBalancers.GetIPPreset(ctx, "cloudflare")` lists the ranges a preset admits, and
+`SecurityGroupRule.SourcePreset` admits them on a security group. Validation failures are 422
+`VALIDATION_FAILED` with the field and a code:
+
+```go
+if e, ok := pantech.AsError(err); ok && e.HasField("security.waf.mode", pantech.CodeInvalidWAFMode) {
+	// use off, detect or block
+}
+```
+
+## Prices
+
+`c.Catalog.GetRateCard` returns every public price (meters, plans, fixed amounts) in each currency,
+before VAT. `c.Catalog.EstimatePrice` totals a planned set of resources (instances, storage, object
+storage, databases, load balancers, public IPs, DNS zones, Kubernetes clusters and functions) and,
+with `IncludeVAT`, the VAT and total; it creates nothing:
+
+```go
+est, err := c.Catalog.EstimatePrice(ctx, pantech.PricingEstimateRequest{
+	Currency:  "NGN",
+	Machines:  &[]pantech.PricingEstimateMachineRequest{{PlanSlug: "individual", Quantity: 2, RunningHours: 730}},
+	Databases: &[]pantech.PricingDatabaseRequest{{PlanSlug: "db-small", Quantity: 1, RunningHours: 730}},
+	IncludeVAT: pantech.Ptr(true),
+})
+if !est.PricingComplete {
+	for _, l := range est.UnpricedLines {
+		fmt.Println("not priced:", l.Line, l.Reason)
+	}
+}
+```
+
+`ListDiskOfferings` and `QuoteDiskOffering` take an optional `Currency`.
+
 ## Idempotency
 
 Every POST, PUT, PATCH and DELETE gets a random `Idempotency-Key` (a UUIDv4), and the same key is
 sent on every retry of that call, so the API returns the original result instead of acting twice.
-`Goals.Draft`, which makes nothing, is the one write sent without one.
+`Goals.Draft`, which makes nothing, and `Instances.RevealAppCredentials`, whose answer is never
+replayed, are sent without one. The API does not require a key on DELETE, but the SDK still sends
+one, so a retried delete is answered from the API's record instead of acting twice.
 To make a change safe to repeat across runs or processes, choose the key yourself:
 
 ```go
@@ -715,7 +918,8 @@ Routes the API does not replay are retried only on `429`, which the API refuses 
 creating or deleting an SSH key, opening an instance console, rotating an instance's Dynamic IP,
 testing, deleting, rotating the secret of or redelivering a webhook, and non-replaying object
 storage writes (creating or revoking an access key, emptying a bucket, copying or deleting objects,
-and starting or completing a multipart upload). `WithNoRetry()` sends a call once. Cancelling the
+and starting or completing a multipart upload), revealing a one-click app's password, and creating a
+tunnel credential. `WithNoRetry()` sends a call once. Cancelling the
 context stops a call and its retries at once.
 
 ## Development
