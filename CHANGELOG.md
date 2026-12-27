@@ -7,6 +7,8 @@ publishes a GitHub release with that section as its notes.
 
 ## Unreleased
 
+- `FunctionRuntimeGo127` (`go1.27`, Go 1.27). `FunctionRuntimeGo125` is deprecated: it still deploys and runs. `FunctionVersion.RuntimeNotice` carries the API's notice on a version whose runtime is deprecated.
+
 ## v0.17.0 — 2026-12-27
 
 ### Security
