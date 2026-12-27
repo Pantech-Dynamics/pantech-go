@@ -56,6 +56,11 @@ publishes a GitHub release with that section as its notes.
 
 ### Changed
 
+- Generated and caller-chosen database secrets never print: `String`/`GoString` on `DatabaseOrderAccepted`,
+  `DatabasePasswordAccepted`, `DatabaseReplicaAccepted` (the generated admin password), `DatabaseTemporaryLogin`
+  (its token), `CreatedFunctionKey` (the key), and `CreateDatabaseRequest`, `ChangeDatabasePasswordRequest` and
+  `CreateDatabaseUserRequest` (the password). The fields still read as before.
+
 - `CreateInstanceRequest.ImageSlug` is left out of the request when empty, so `ImageID` or `AppSlug` can be sent
   instead.
 - The API no longer requires an Idempotency-Key on DELETE. The SDK still sends one, reused on every retry, so a

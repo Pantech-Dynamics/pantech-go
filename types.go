@@ -666,6 +666,14 @@ type ChangeDatabasePasswordRequest struct {
 	Password string `json:"password"`
 }
 
+// String describes the request without the password.
+func (r ChangeDatabasePasswordRequest) String() string {
+	return "pantech.ChangeDatabasePasswordRequest{Password: " + redactedIfSet(&r.Password) + "}"
+}
+
+// GoString hides the password from %#v too.
+func (r ChangeDatabasePasswordRequest) GoString() string { return r.String() }
+
 // CreateDatabaseRequest is the API's create database request object.
 type CreateDatabaseRequest struct {
 	// 1 to 255 characters, unique among your databases.
@@ -760,6 +768,15 @@ type CreateDatabaseRequest struct {
 	// out. A SQL engine answers 422 ENGINE_FEATURE_UNSUPPORTED.
 	EvictionPolicy *string `json:"eviction_policy,omitempty"`
 }
+
+// String describes the request without the admin password.
+func (r CreateDatabaseRequest) String() string {
+	return "pantech.CreateDatabaseRequest{Name: " + r.Name + ", Engine: " + r.Engine + ", Version: " + r.Version +
+		", PlanSlug: " + r.PlanSlug + ", ZoneID: " + r.ZoneID + ", Password: " + redactedIfSet(r.Password) + "}"
+}
+
+// GoString hides the admin password from %#v too.
+func (r CreateDatabaseRequest) GoString() string { return r.String() }
 
 // Database is the API's database object.
 type Database struct {
@@ -1081,6 +1098,15 @@ type DatabaseOrderAccepted struct {
 	Password *string `json:"password"`
 }
 
+// String describes the order without the generated password.
+func (a DatabaseOrderAccepted) String() string {
+	return "pantech.DatabaseOrderAccepted{OrderID: " + a.OrderID + ", DatabaseID: " + a.DatabaseID + ", Status: " + a.Status +
+		", AdminUsername: " + a.AdminUsername + ", Password: " + redactedIfSet(a.Password) + "}"
+}
+
+// GoString hides the generated password from %#v too.
+func (a DatabaseOrderAccepted) GoString() string { return a.String() }
+
 // DatabasePasswordAccepted is the API's database password accepted object.
 // Returned with `202 Accepted` by `reset-password`, with `Cache-Control: no-store`.
 type DatabasePasswordAccepted struct {
@@ -1095,6 +1121,15 @@ type DatabasePasswordAccepted struct {
 	// The generated admin password (32 letters and digits), in this response only.
 	Password *string `json:"password"`
 }
+
+// String describes the change without the generated password.
+func (a DatabasePasswordAccepted) String() string {
+	return "pantech.DatabasePasswordAccepted{OperationID: " + a.OperationID + ", ResourceID: " + a.ResourceID +
+		", Status: " + a.Status + ", Password: " + redactedIfSet(a.Password) + "}"
+}
+
+// GoString hides the generated password from %#v too.
+func (a DatabasePasswordAccepted) GoString() string { return a.String() }
 
 // DiskOffering is the API's disk offering object.
 type DiskOffering struct {
@@ -6301,6 +6336,15 @@ type CreateDatabaseUserRequest struct {
 	Database *string `json:"database,omitempty"`
 }
 
+// String describes the request without the password.
+func (r CreateDatabaseUserRequest) String() string {
+	return "pantech.CreateDatabaseUserRequest{Username: " + r.Username + ", Password: " + redactedIfSet(&r.Password) +
+		", Database: " + derefOr(r.Database, "") + "}"
+}
+
+// GoString hides the password from %#v too.
+func (r CreateDatabaseUserRequest) GoString() string { return r.String() }
+
 // CreateLogicalDatabaseRequest is the API's create logical database request object.
 type CreateLogicalDatabaseRequest struct {
 	Name string `json:"name"`
@@ -6458,6 +6502,15 @@ type DatabaseTemporaryLogin struct {
 	// When the login stops working for new connections.
 	ExpiresAt *time.Time `json:"expires_at"`
 }
+
+// String describes the login without its token.
+func (l DatabaseTemporaryLogin) String() string {
+	return "pantech.DatabaseTemporaryLogin{Login: " + l.Login + ", DatabaseUser: " + l.DatabaseUser +
+		", Token: " + redactedIfSet(&l.Token) + "}"
+}
+
+// GoString hides the token from %#v too.
+func (l DatabaseTemporaryLogin) GoString() string { return l.String() }
 
 // DatabaseExportList is the API's database export list object.
 type DatabaseExportList struct {
@@ -6618,6 +6671,15 @@ type DatabaseReplicaAccepted struct {
 	PasswordReturned bool    `json:"password_returned"`
 	Password         *string `json:"password"`
 }
+
+// String describes the replica without the generated password.
+func (a DatabaseReplicaAccepted) String() string {
+	return "pantech.DatabaseReplicaAccepted{DatabaseID: " + derefOr(a.DatabaseID, "") + ", ResourceID: " + a.ResourceID +
+		", Status: " + a.Status + ", Password: " + redactedIfSet(a.Password) + "}"
+}
+
+// GoString hides the generated password from %#v too.
+func (a DatabaseReplicaAccepted) GoString() string { return a.String() }
 
 // Custom images.
 

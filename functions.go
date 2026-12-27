@@ -193,6 +193,14 @@ type CreatedFunctionKey struct {
 	Key string `json:"key"`
 }
 
+// String describes the key without the key itself.
+func (k CreatedFunctionKey) String() string {
+	return "pantech.CreatedFunctionKey{ID: " + k.ID + ", Name: " + k.Name + ", Key: " + redactedIfSet(&k.Key) + "}"
+}
+
+// GoString hides the key from %#v too.
+func (k CreatedFunctionKey) GoString() string { return k.String() }
+
 // CreateFunctionKeyRequest names a new key.
 type CreateFunctionKeyRequest struct {
 	Name string `json:"name"`
