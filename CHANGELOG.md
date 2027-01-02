@@ -7,6 +7,25 @@ publishes a GitHub release with that section as its notes.
 
 ## Unreleased
 
+## v0.18.1 — 2027-01-02
+
+### Fixed
+
+- `AuditLogParams.From` and `To` keep their fractional seconds (`time.RFC3339Nano`) on `c.AuditLog.List`, `All`
+  and `Export`. They were cut to the whole second, so an exclusive `To` left out the last part of a second and an
+  inclusive `From` let in entries from just before it.
+
+### Changed
+
+- `Error.AmountNeededMinor`, `TotalMinor` and `CreditBalanceMinor` say that they are nil, and `Currency` empty,
+  on `PRO_RENEWAL_REQUIRED` too when the caller may not read Pantech Pro's billing; the README checks the pointer.
+- The vendored spec is the one now published: retrying a successful `CreateRule` with the same Idempotency-Key
+  returns the rule (only a second create with another key answers `409 ALERT_RULE_EXISTS`), an `ai_app` key
+  without `delete` may delete an alert rule, `UpdateRule`, `TestRule` and `Acknowledge` document that their
+  Idempotency-Key is not replayed, and `channels` on an update is replaced as a whole.
+- README: the Kubernetes cost example handles a nil `Namespace`, and the audit log CSV example keeps only the
+  first request's header row.
+
 ## v0.18.0 — 2027-01-02
 
 ### Added

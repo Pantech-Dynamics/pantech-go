@@ -831,10 +831,10 @@ func (p *AuditLogParams) values() url.Values {
 		}
 	}
 	if !p.From.IsZero() {
-		v.Set("from", p.From.UTC().Format(time.RFC3339))
+		v.Set("from", p.From.UTC().Format(time.RFC3339Nano))
 	}
 	if !p.To.IsZero() {
-		v.Set("to", p.To.UTC().Format(time.RFC3339))
+		v.Set("to", p.To.UTC().Format(time.RFC3339Nano))
 	}
 	if p.Limit != 0 {
 		v.Set("limit", strconv.Itoa(p.Limit))

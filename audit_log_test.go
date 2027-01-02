@@ -88,10 +88,15 @@ func TestAuditLogPageAndErrors(t *testing.T) {
 	if _, err := c.AuditLog.List(ctx, &AuditLogParams{Kind: AuditLogKindAccountSecurity}); !IsCode(err, CodeProRequired) || rec.request(1).URL.Query().Get("kind") != "account_security" {
 		t.Fatalf("402: %v", err)
 	}
+	var yielded int
 	for _, err := range c.AuditLog.All(ctx, nil) {
+		yielded++
 		if !IsCode(err, CodeFilterByMember) {
 			t.Fatalf("422: %v", err)
 		}
+	}
+	if yielded != 1 {
+		t.Fatalf("All yielded %d values, want exactly one FILTER_BY_MEMBER error", yielded)
 	}
 }
 
@@ -135,5 +140,32 @@ func TestProRenewalRequired(t *testing.T) {
 	_, err = c.Alerts.ListRules(context.Background())
 	if e, _ := AsError(err); e.Code != CodeProRequired || e.GraceUntil != nil || e.AmountNeededMinor != nil || e.Currency != "" {
 		t.Fatalf("pro required %+v", e)
+	}
+}
+
+// From and To keep their fractional seconds: To is exclusive and From
+// inclusive, so truncating either would move the window.
+func TestAuditLogBoundsKeepFractionalSeconds(t *testing.T) {
+	empty := `{"data":[],"next_cursor":null}`
+	rec := newRecorder(t, ok(empty), ok(empty),
+		cannedResponse{status: 200, body: "id\n", header: map[string]string{"Content-Type": "text/csv; charset=utf-8"}})
+	c := newTestClientAt(t, rec.srv.URL)
+	ctx := context.Background()
+	from := time.Date(2027, 1, 2, 11, 0, 0, 900_000_000, time.FixedZone("WAT", 3600))
+	params := &AuditLogParams{From: from, To: from.Add(time.Hour + 123_456_789)}
+	if _, err := c.AuditLog.List(ctx, params); err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range c.AuditLog.All(ctx, params) {
+		t.Fatal(err)
+	}
+	if _, err := c.AuditLog.Export(ctx, params); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		q := rec.request(i).URL.Query()
+		if q.Get("from") != "2027-01-02T10:00:00.9Z" || q.Get("to") != "2027-01-02T11:00:01.023456789Z" {
+			t.Fatalf("request %d sent from=%q to=%q", i, q.Get("from"), q.Get("to"))
+		}
 	}
 }
