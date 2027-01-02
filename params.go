@@ -785,3 +785,87 @@ func (p *DatabaseLogsParams) values() url.Values {
 	}
 	return v
 }
+
+// AuditLogParams are the query parameters of the audit log and its CSV
+// export. Filters combine with AND. Zero values are left out.
+type AuditLogParams struct {
+	// Only this member's sign-ins and actions (usr_…).
+	MemberID string
+	// Only what this API key did (key_…).
+	APIKeyID string
+	// An action name, exact or a prefix, such as `instances.` or
+	// `sign_in.failed`.
+	Action string
+	// Only actions on this kind of resource: its id prefix, such as `vm` or
+	// `sshk`.
+	ResourceType string
+	// Only actions on this resource.
+	ResourceID string
+	// `allowed` or `refused`.
+	Outcome string
+	// `action` or `sign_in`.
+	Kind string
+	// Only entries at or after this time.
+	From time.Time
+	// Only entries before this time.
+	To time.Time
+	// Entries per page: 1 to 100 for List (50 when left out), 1 to 5,000 for
+	// Export (5,000 when left out).
+	Limit int
+	// The previous page's next cursor, with the same filters.
+	Cursor string
+}
+
+func (p *AuditLogParams) values() url.Values {
+	v := url.Values{}
+	if p == nil {
+		return v
+	}
+	for key, val := range map[string]string{
+		"member_id": p.MemberID, "api_key_id": p.APIKeyID, "action": p.Action, "resource_type": p.ResourceType,
+		"resource_id": p.ResourceID, "outcome": p.Outcome, "kind": p.Kind, "cursor": p.Cursor,
+	} {
+		if val != "" {
+			v.Set(key, val)
+		}
+	}
+	if !p.From.IsZero() {
+		v.Set("from", p.From.UTC().Format(time.RFC3339))
+	}
+	if !p.To.IsZero() {
+		v.Set("to", p.To.UTC().Format(time.RFC3339))
+	}
+	if p.Limit != 0 {
+		v.Set("limit", strconv.Itoa(p.Limit))
+	}
+	return v
+}
+
+// KubernetesCostsParams are the query parameters of a cluster's cost
+// breakdown. Zero values are left out.
+type KubernetesCostsParams struct {
+	// The first day, YYYY-MM-DD (UTC). 30 days before To when left out.
+	From string
+	// The day after the last, YYYY-MM-DD (UTC), so it is not included.
+	// Tomorrow when left out, so today counts. At most 92 days after From.
+	To string
+	// `namespace` (the default) or `workload`.
+	GroupBy string
+}
+
+func (p *KubernetesCostsParams) values() url.Values {
+	v := url.Values{}
+	if p == nil {
+		return v
+	}
+	if p.From != "" {
+		v.Set("from", p.From)
+	}
+	if p.To != "" {
+		v.Set("to", p.To)
+	}
+	if p.GroupBy != "" {
+		v.Set("group_by", p.GroupBy)
+	}
+	return v
+}

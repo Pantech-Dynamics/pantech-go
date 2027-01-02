@@ -581,6 +581,63 @@ const (
 	CodeTunnelCredentialReplayed = "TUNNEL_CREDENTIAL_REPLAYED"
 )
 
+// Problem codes of Pantech Pro and its features: Monitoring and alerts, and
+// the audit log.
+const (
+	// The feature is part of Pantech Pro and the organization does not have
+	// it, or Pro is paused by a suspension (402). Only answered after the
+	// permission check passes. An owner turns Pro on from the console's
+	// billing page.
+	CodeProRequired = "PRO_REQUIRED"
+	// Monitoring and alerts are not available on this deployment yet (503).
+	CodeAlertsUnavailable = "ALERTS_UNAVAILABLE"
+	// The organization already has a rule of this type: change it instead
+	// (409). A retried create that succeeded answers this too.
+	CodeAlertRuleExists   = "ALERT_RULE_EXISTS"
+	CodeAlertRuleNotFound = "ALERT_RULE_NOT_FOUND"
+	CodeAlertNotFound     = "ALERT_NOT_FOUND"
+	// The rule sent a test less than a minute ago (429, Retry-After).
+	CodeAlertTestTooSoon = "ALERT_TEST_TOO_SOON"
+	// The audit log cannot be read right now (503).
+	CodeAuditLogUnavailable = "AUDIT_LOG_UNAVAILABLE"
+	// A filter or the cursor of an audit log request is not valid (400).
+	CodeInvalidQuery = "INVALID_QUERY"
+	// A time filter of an audit log request is not valid (400).
+	CodeInvalidFilter = "INVALID_FILTER"
+	// The organization has more than 1,000 members: filter by member_id or
+	// by kind=action (422).
+	CodeFilterByMember = "FILTER_BY_MEMBER"
+)
+
+// Field codes in a 422 VALIDATION_FAILED answer to creating or changing an
+// alert rule: check them with Error.HasField.
+const (
+	CodeUnknownAlertType   = "UNKNOWN_ALERT_TYPE"
+	CodeUnknownParameter   = "UNKNOWN_PARAMETER"
+	CodeOutOfRange         = "OUT_OF_RANGE"
+	CodeNothingToWatch     = "NOTHING_TO_WATCH"
+	CodeNoChannel          = "NO_CHANNEL"
+	CodeTooManyRecipients  = "TOO_MANY_RECIPIENTS"
+	CodeInvalidRecipient   = "INVALID_RECIPIENT"
+	CodeRecipientNotMember = "NOT_A_MEMBER"
+)
+
+// Problem codes of Kubernetes cost insights.
+const (
+	CodeKubernetesClusterNotFound = "KUBERNETES_CLUSTER_NOT_FOUND"
+	// From or To is not a day, From is not before To, or they are more than
+	// 92 days apart (400).
+	CodeInvalidCostWindow = "INVALID_COST_WINDOW"
+	// GroupBy is not `namespace` or `workload` (400).
+	CodeInvalidCostGroupBy = "INVALID_COST_GROUP_BY"
+	// The cluster's usage over the window is too large to answer at once: ask
+	// for a shorter window (422).
+	CodeKubernetesCostWindowTooLarge = "KUBERNETES_COST_WINDOW_TOO_LARGE"
+	// The breakdown, the recommendations or the setting cannot be read or
+	// changed right now: try again in a minute (503).
+	CodeKubernetesCostsUnavailable = "KUBERNETES_COSTS_UNAVAILABLE"
+)
+
 // Problem codes of load balancer security and validation. Most security
 // validation failures are 422 VALIDATION_FAILED whose errors[] carry the
 // field and one of these codes: check them with Error.HasField.

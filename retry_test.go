@@ -162,6 +162,7 @@ func TestRoutesThatDoNotReplayAreNotRetried(t *testing.T) {
 			_, err := c.Tunnels.CreateCredential(ctx, CreateTunnelCredentialRequest{Name: "laptop", Enrollment: Ptr(true)})
 			return err
 		},
+		"POST /alert-rules/{id}/test": func(c *Client) error { _, err := c.Alerts.TestRule(ctx, "alr_1"); return err },
 	}
 	for name, call := range calls {
 		for _, code := range []int{500, 502, 503, 504} {
@@ -300,5 +301,25 @@ func TestCancellationStopsRetrying(t *testing.T) {
 	err := c.Do(ctx, "GET", "/regions", nil, nil, nil)
 	if err == nil || rec.count() != 1 {
 		t.Fatalf("err %v after %d requests", err, rec.count())
+	}
+}
+
+func TestAlertTestTooSoonIsNotWaitedOut(t *testing.T) {
+	tooSoon := cannedResponse{status: 429, header: map[string]string{"Retry-After": "60", "Content-Type": "application/problem+json"},
+		body: `{"title":"Test sent recently","code":"ALERT_TEST_TOO_SOON","detail":"Wait a minute."}`}
+	rec := newRecorder(t, tooSoon, status(202, `{"id":"alt_1"}`))
+	c := newTestClientAt(t, rec.srv.URL)
+	_, err := c.Alerts.TestRule(context.Background(), "alr_1")
+	if !IsCode(err, CodeAlertTestTooSoon) || rec.count() != 1 {
+		t.Fatalf("err %v after %d requests, want ALERT_TEST_TOO_SOON at once", err, rec.count())
+	}
+	if e, _ := AsError(err); e.RetryAfter != 60*time.Second {
+		t.Fatalf("RetryAfter %v", e.RetryAfter)
+	}
+	// Any other 429 on the same route is still retried.
+	rec = newRecorder(t, status(429, `{"code":"RATE_LIMITED"}`), status(202, `{"id":"alt_1"}`))
+	c = newTestClientAt(t, rec.srv.URL)
+	if a, err := c.Alerts.TestRule(context.Background(), "alr_1"); err != nil || a.ID != "alt_1" || rec.count() != 2 {
+		t.Fatalf("RATE_LIMITED: %v after %d requests", err, rec.count())
 	}
 }
