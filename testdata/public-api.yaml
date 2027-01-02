@@ -47945,17 +47945,17 @@ components:
           format: date-time
           description: "Present on `PRO_RENEWAL_REQUIRED`: when Pantech Pro lapses unless renewed."
         amount_needed_minor:
-          type: integer
-          description: "Present on `PRO_RENEWAL_REQUIRED`: how much more credit the month needs, in minor units of `currency`."
+          type: [integer, "null"]
+          description: "Present on `PRO_RENEWAL_REQUIRED` (null when the caller may not read Pro): how much more credit the month needs, in minor units of `currency`."
         total_minor:
-          type: integer
-          description: "Present on `PRO_RENEWAL_REQUIRED`: the month's total with VAT, in minor units."
+          type: [integer, "null"]
+          description: "Present on `PRO_RENEWAL_REQUIRED` (null when the caller may not read Pro): the month's total with VAT, in minor units."
         credit_balance_minor:
-          type: integer
-          description: "Present on `PRO_RENEWAL_REQUIRED`: the organization's credit, in minor units."
+          type: [integer, "null"]
+          description: "Present on `PRO_RENEWAL_REQUIRED` (null when the caller may not read Pro): the organization's credit, in minor units."
         currency:
-          type: string
-          description: "Present on `PRO_RENEWAL_REQUIRED`: `NGN` or `USD`."
+          type: [string, "null"]
+          description: "Present on `PRO_RENEWAL_REQUIRED`: `NGN` or `USD` (null when the caller may not read Pro)."
         errors:
           type: array
           description: "Present on `VALIDATION_FAILED`: one entry per invalid field."
