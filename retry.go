@@ -3,6 +3,7 @@ package pantech
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	mathrand "math/rand/v2"
 	"net/http"
@@ -45,6 +46,36 @@ var noReplay = []struct {
 	{http.MethodPost, regexp.MustCompile(`^/databases/[^/]+/iam-token$`)},
 	{http.MethodPost, regexp.MustCompile(`^/instances/[^/]+/app/credentials$`)},
 	{http.MethodPost, regexp.MustCompile(`^/tunnel-credentials$`)},
+	// Alert rule changes, tests and acknowledgements are not replayed: a
+	// retried test would send a second test alert. (Creating a rule is.)
+	{http.MethodPatch, regexp.MustCompile(`^/alert-rules/[^/]+$`)},
+	{http.MethodDelete, regexp.MustCompile(`^/alert-rules/[^/]+$`)},
+	{http.MethodPost, regexp.MustCompile(`^/alert-rules/[^/]+/test$`)},
+	{http.MethodPost, regexp.MustCompile(`^/alerts/[^/]+/acknowledge$`)},
+}
+
+// notRetried429 are the 429 codes that are returned at once, even though a
+// 429 is otherwise retried after its Retry-After: waiting one out only to
+// act again is not what the caller asked for. ALERT_TEST_TOO_SOON (one test
+// a minute per rule) would otherwise hold the call for a minute and then
+// send a test the caller may no longer want.
+var notRetried429 = map[string]bool{
+	CodeAlertTestTooSoon: true,
+}
+
+// refusedUntilLater reports whether a 429 answer carries one of the
+// notRetried429 codes.
+func refusedUntilLater(status int, body []byte) bool {
+	if status != http.StatusTooManyRequests {
+		return false
+	}
+	var p struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(body, &p) != nil {
+		return false
+	}
+	return notRetried429[p.Code]
 }
 
 // replaysOnRetry reports whether a retried request is answered from the

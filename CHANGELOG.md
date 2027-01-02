@@ -7,6 +7,40 @@ publishes a GitHub release with that section as its notes.
 
 ## Unreleased
 
+## v0.18.0 — 2027-01-02
+
+### Added
+
+- Monitoring and alerts (Pantech Pro) on the new `c.Alerts`: `ListRules` (with the catalogue of alert types,
+  `AlertTypeSpec`, and where the database alert rules are), `GetRule`, `CreateRule`, `UpdateRule`, `DeleteRule`,
+  `TestRule`, `List` / `All` (alerts, newest first, each with a plain-English summary, suggested action, facts and
+  console links) and `Acknowledge`. Constants `AlertType*`, `AlertParam*` and `AlertSeverity*`.
+  `UpdateAlertRuleRequest.Channels` replaces a rule's channels as a whole, as the API does. `CreateRule` is
+  retried with the same Idempotency-Key (the API replays it); `UpdateRule`, `DeleteRule`, `TestRule` and
+  `Acknowledge` are not replayed by the API and are never retried after a lost answer, and a 429
+  `ALERT_TEST_TOO_SOON` is returned at once with its `RetryAfter` instead of being waited out.
+- The organization audit log (Pantech Pro) on the new `c.AuditLog`: `List` (a `Page[AuditLogEntry]`) / `All`
+  with `AuditLogParams` filters (member, API key, action or prefix, resource type and id, outcome, kind, `From`
+  inclusive and `To` exclusive), and `Export`, which returns one request's CSV and the next cursor from the
+  `Pantech-Next-Cursor` header. Rows are sign-ins, actions and members' own security changes
+  (`AuditLogEntry.AccountSecurity`, constants `AuditLogKind*`). Reading it needs a key whose own policy names
+  `audit_logs:Read`.
+- `Error.GraceUntil`, `AmountNeededMinor`, `TotalMinor` (with VAT), `CreditBalanceMinor` and `Currency`, set on
+  402 `PRO_RENEWAL_REQUIRED` (`CodeProRenewalRequired`): Pantech Pro's renewal is unpaid and in its grace days.
+- Kubernetes cost insights on `c.Kubernetes`: `GetCosts` (a cluster's cost split between workloads, idle capacity
+  and the cluster itself, per namespace or workload, per day, with this month's forecast; amounts before VAT),
+  `GetCostRecommendations` (container request changes and node pool advice) and `GetCostInsights` /
+  `SetCostInsights` (collection on or off). Constants `KubernetesCostState*` and `KubernetesNodePool*`.
+- `IAMAction.NamedOnly`: an allow grants the action only by naming it exactly (`audit_logs:Read`,
+  `audit_logs:ManageStreaming`). New permissions include `alerts:Read`, `alerts:Manage`, `kubernetes:ReadCosts`,
+  `kubernetes:ManageInsights`, `audit_logs:Read` and `audit_logs:ManageStreaming`.
+- Problem codes `CodeProRequired` (402, the feature is part of Pantech Pro), `CodeProRenewalRequired`, `CodeAlertsUnavailable`,
+  `CodeAlertRuleExists`, `CodeAlertRuleNotFound`, `CodeAlertNotFound`, `CodeAlertTestTooSoon`,
+  `CodeAuditLogUnavailable`, `CodeInvalidQuery`, `CodeInvalidFilter`, `CodeFilterByMember`,
+  `CodeKubernetesClusterNotFound`, `CodeInvalidCostWindow`, `CodeInvalidCostGroupBy`,
+  `CodeKubernetesCostWindowTooLarge` and `CodeKubernetesCostsUnavailable`, and the alert rule field codes
+  (`CodeUnknownAlertType`, `CodeUnknownParameter`, `CodeOutOfRange`, `CodeNothingToWatch`, `CodeNoChannel`,
+  `CodeTooManyRecipients`, `CodeInvalidRecipient`, `CodeRecipientNotMember`).
 - `FunctionRuntimeGo127` (`go1.27`, Go 1.27). `FunctionRuntimeGo125` is deprecated: it still deploys and runs. `FunctionVersion.RuntimeNotice` carries the API's notice on a version whose runtime is deprecated.
 
 ## v0.17.0 — 2026-12-27

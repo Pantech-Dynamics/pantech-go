@@ -8,13 +8,15 @@ info:
 
     **Base URL:** `https://api.pantechdynamics.com/public/v1`
 
-    **Authentication.** Every request needs an API key: `Authorization: Bearer PAN_…`. Create one in the console under Organization › API keys. A `read` key can call every GET; a `write` key can also create, change and delete. A key acts as the member who created it, with no more access than they have. `DELETE /me` revokes the key that sends it.
+    **Authentication.** Every request needs an API key: `Authorization: Bearer PAN_…`. Create one in the console under Organization › API keys. A `read` key can call every GET; a `write` key can also create, change and delete. A key acts as the member who created it, with no more access than they have. `DELETE /me` revokes the key that sends it. A key's name, scopes, key policy and expiry (earlier only) can be changed in the console without replacing the key: its secret stays the same, and the next request made with it follows the new settings. An open event stream ends within 30 seconds with an `API_KEY_CHANGED` event; reconnect it. Keys are managed only in the console, never with a key.
 
     **AI apps.** When a member connects an AI app (an AI assistant or coding tool) to Pantech, the app is given an API key of kind `ai_app`, shown under Organization › AI apps; `GET /me` reports `kind` and `client_name`. Its access is the level the member chose: `read` (Read only), `write` (Manage) or `write` plus `delete` (Manage and delete). An `ai_app` key with `write` but not `delete` can create and change resources but cannot make a destructive call — every DELETE except `DELETE /me`, closing SSH access and disconnecting a cloud account (which only take access away), plus rebuilding or restoring an instance, and lowering a snapshot schedule's `retention_count` (these operations are marked `x-destructive`); it gets `403 INSUFFICIENT_SCOPE` instead. A standard key's `write` covers destructive calls as it always has. Owners can turn AI app access off for the whole organization: every request made with an `ai_app` key, and every request sent by Pantech's MCP server (it sends the header `Pantech-Client: mcp/<version>`, whatever key it uses), then gets `403 AI_APPS_DISABLED` until it is turned back on. `DELETE /me` keeps working so an app can always be disconnected.
 
+    **Suspended organizations.** When Pantech Dynamics suspends an organization by hand, every request made with any of its keys gets `403 ORGANIZATION_SUSPENDED`, reads included, until the suspension is lifted; only `DELETE /me` keeps working. An owner or admin can see why and appeal from the console. A suspension for an unpaid balance does not do this: it refuses only what it always has (new billable resources, starting stopped instances) with `409 ACCOUNT_SUSPENDED`.
+
     **Asynchronous changes.** Writes return `202 Accepted` with an `operation_id`. Poll `GET /operations/{operation_id}` (or stream `/events`) until `status` is `succeeded` or `failed`. A new instance or database returns an order instead: follow `GET /instance-orders/{order_id}` or `GET /database-orders/{order_id}`.
 
-    **Idempotency.** Every POST, PUT and PATCH needs an `Idempotency-Key` header; on a DELETE it is optional. Retrying with the same key returns the original result instead of repeating the change. A DELETE sent without one runs as a new request each time: a repeat answers from the resource's state (already being deleted, or gone). Some endpoints do not replay, and say so: `POST /ssh-keys`, `POST /instances/{instance_id}/app/credentials`, `DELETE /ssh-keys/{ssh_key_id}`, `POST /instances/{instance_id}/console`, and the webhook test, delete, secret rotation and redelivery endpoints.
+    **Idempotency.** Every POST, PUT and PATCH needs an `Idempotency-Key` header; on a DELETE it is optional. Retrying with the same key returns the original result instead of repeating the change. A DELETE sent without one runs as a new request each time: a repeat answers from the resource's state (already being deleted, or gone). Some endpoints do not replay, and say so: `POST /ssh-keys`, `POST /instances/{instance_id}/app/credentials`, `DELETE /ssh-keys/{ssh_key_id}`, `POST /instances/{instance_id}/console`, the webhook test, delete, secret rotation and redelivery endpoints, and, for alert rules, `PATCH /alert-rules/{alert_rule_id}`, `DELETE /alert-rules/{alert_rule_id}`, `POST /alert-rules/{alert_rule_id}/test` and `POST /alerts/{alert_id}/acknowledge` (repeating them changes nothing more, except a test, which is limited to one a minute). `POST /alert-rules` replays: a retry with the same key returns the rule it created.
 
     **Errors.** Every error is `application/problem+json` with a stable `code`, a plain-language `detail` that says what went wrong and what to do, and a `request_id` to quote to support. Branch on `code`, never on `detail`. A `422 VALIDATION_FAILED` lists each invalid field in `errors` (`field`, `code`, `message`). Each endpoint below lists the codes it can return. Two more apply everywhere: `404 ROUTE_NOT_FOUND` (no endpoint matches the method and path) and `500 INTERNAL` (something failed on our side; retry with the same `Idempotency-Key`, and contact support with the `request_id` if it persists).
 
@@ -66,6 +68,8 @@ tags:
     description: "Point-in-time copies of root disks and volumes, and automatic schedules."
   - name: SSH keys
     description: Keys installed on new instances.
+  - name: Alerts
+    description: "Monitoring and alerts, part of Pantech Pro: rules that tell you when something unusual happens in your organization (many servers created or deleted, a spend spike, a sign-in from a new country, an API key used from a new address, a team change, SSH or RDP open to the internet, high outbound traffic). They only tell; nothing is blocked."
   - name: Webhooks
     description: "Events sent to your own URL when something changes: resources finishing or failing a change, invoices, payments and credit."
   - name: Agent sessions
@@ -94,6 +98,8 @@ tags:
     description: "Say what you want (stop dev VMs at night, right-size, stop idle VMs, remove old storage) and Pantech proposes the changes, each with its monthly effect and risk, for a person who may make that change to approve. Changes run through each resource's own operation; nothing runs without asking unless the goal's approval mode allows it, and a delete always needs a person."
   - name: IAM
     description: "Teams and fine-grained access policies: group members into teams, attach Pantech's managed policies or your own, and see and simulate what each member may do. Owners are allowed everything; an explicit deny wins over every allow, for admins too. Webhook events: `iam.policy.created`, `iam.policy.updated`, `iam.policy.deleted`, `iam.policy.attached`, `iam.policy.detached`, `iam.team.created`, `iam.team.deleted`, `iam.team.member_added`, `iam.team.member_removed`, `iam.settings.updated`."
+  - name: Audit log
+    description: "Pantech Pro's audit log: who signed in, from where, and every change made through the console and the API. Read it with audit_logs:Read. Streamed to webhooks as `audit.event` and `audit.sign_in`, chosen in the console with audit_logs:ManageStreaming."
 paths:
   /public/v1/billing/credit:
     get:
@@ -219,6 +225,7 @@ paths:
             `INSUFFICIENT_SCOPE`: this API key has only the `read` scope. Use a key with `write` access.
             `FORBIDDEN`: only an owner or admin may buy credit. Use a key created by an owner or admin.
             `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server. An owner can turn it on in the console under Organization › AI apps.
+            `PAYMENTS_HELD`: card top-ups for this organization are paused while Pantech reviews recent payment activity. Waiting does not lift it; contact support. Your resources keep running, and saved cards still pay for them.
           content:
             "application/problem+json":
               schema:
@@ -250,7 +257,28 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         429:
-          $ref: "#/components/responses/RateLimited"
+          description: |-
+            `RATE_LIMITED`: this API key, verified user or organization used its request budget for the current window, or this address exceeded an IP/failed-auth limit. Wait `Retry-After` seconds, then retry.
+            `TOP_UP_LIMIT_REACHED`: your organization made 3 card top-ups in the last 24 hours, the most allowed. `retry_after` (and `Retry-After`, in seconds) says when the next may be made. Paying for resources with a saved card is not affected.
+            `TOP_UP_COOLDOWN`: 3 card payments failed for your organization within an hour, so card top-ups are paused for 24 hours. `retry_after` (and `Retry-After`, in seconds) says when they resume. Check the card with its bank, or contact support.
+          headers:
+            RateLimit-Scope:
+              schema:
+                type: string
+                enum: [api_key, user, organization]
+            RateLimit-Limit:
+              schema: {type: integer}
+            RateLimit-Remaining:
+              schema: {type: integer}
+            RateLimit-Reset:
+              schema: {type: integer}
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
         503:
           description: |-
             `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
@@ -524,6 +552,147 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+  /public/v1/audit-log:
+    get:
+      tags:
+        - Audit log
+      summary: Read the audit log
+      description: |-
+        The organization's audit log (Pantech Pro): members' sign-ins with their address and approximate place, and every change made through the console and the API, newest first. Each row has a `summary` to show as is, the actor (a member, or an API key with its name), the `action`, the `target`, the `outcome` (`allowed` or `refused`) and `result`, the `ip`, `user_agent` and an approximate `location`.
+
+        **Access:** the key's member must hold `audit_logs:Read` (owners and admins do; a member needs a policy that names it, as `*:Read` does not), and the key's own policy must name `audit_logs:Read`: a key with no policy, even an owner's, cannot read the audit log, so create a key whose policy allows `audit_logs:Read`. Then the organization must be on Pantech Pro, else `402 PRO_REQUIRED`.
+
+        **Filters** combine with AND: `member_id`, `api_key_id`, `action` (exact or prefix), `resource_type`, `resource_id`, `outcome` (`allowed`, `refused`), `kind` (`action`, `sign_in`, `account_security`), `from` (inclusive), `to` (exclusive). History is 13 months, and only the time the organization had Pantech Pro (paid or granted months and the grace days after them) is shown. Send `next_cursor` back as `cursor` with the same filters until it is null.
+
+        **Scope:** `read`.
+      operationId: listAuditLog
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 2515
+      parameters:
+        - {name: member_id, in: query, description: "One member's actions, sign-ins and account security changes.", schema: {type: string, pattern: "^usr_", maxLength: 64}}
+        - {name: api_key_id, in: query, description: "One API key's actions. Sign-ins and account security changes are left out.", schema: {type: string, pattern: "^key_", maxLength: 64}}
+        - {name: action, in: query, description: "An action name, or a prefix of one: `instances.`, `sign_in.`, `account_security.`.", schema: {type: string, maxLength: 96}}
+        - {name: resource_type, in: query, description: "A resource type such as `ssh_key`, or an id prefix such as `sshk`. Actions only.", schema: {type: string, maxLength: 32}}
+        - {name: resource_id, in: query, description: "One resource's actions.", schema: {type: string, maxLength: 64}}
+        - {name: outcome, in: query, description: "`allowed`: what the platform let happen (it may still have failed); `refused`: what it refused.", schema: {type: string, enum: [allowed, refused]}}
+        - {name: kind, in: query, description: "One kind of row.", schema: {type: string, enum: [action, sign_in, account_security]}}
+        - {name: from, in: query, description: "Inclusive, RFC 3339. Earlier than 13 months ago is read as 13 months ago.", schema: {type: string, format: date-time}}
+        - {name: to, in: query, description: "Exclusive, RFC 3339.", schema: {type: string, format: date-time}}
+        - {name: limit, in: query, description: "Rows per page.", schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {name: cursor, in: query, description: "The previous page's `next_cursor`, with the same filters.", schema: {type: string, maxLength: 1024}}
+      responses:
+        200:
+          description: A page of the audit log.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogList"
+        400:
+          description: "`INVALID_QUERY` names the bad filter or cursor; `INVALID_FILTER` a bad time."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        402:
+          description: |-
+            `PRO_REQUIRED`: the organization has never had Pantech Pro, or a suspension pauses it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days. Coverage, streaming and alerts go on, but this page waits for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
+            After Pro lapses (grace ended unpaid, or a cancelled Pro reached its period's end) this read keeps working for the time Pro covered.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        422:
+          description: "`FILTER_BY_MEMBER`: more than 1,000 members; filter by `member_id` or `kind=action`."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: "`AUDIT_LOG_UNAVAILABLE`: try again later."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/audit-log/export:
+    get:
+      tags:
+        - Audit log
+      summary: Export the audit log as CSV
+      description: |-
+        The audit log with the same filters as `listAuditLog`, as CSV: up to 5,000 rows per request (`limit`). When there are more, the `Pantech-Next-Cursor` header holds the cursor for the next request (empty on the last). Cells a spreadsheet would read as a formula are prefixed with `'`. Same access and `402 PRO_REQUIRED` as the list.
+
+        **Scope:** `read`.
+      operationId: exportAuditLog
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 2516
+      parameters:
+        - {name: member_id, in: query, description: "One member's actions, sign-ins and account security changes.", schema: {type: string, pattern: "^usr_", maxLength: 64}}
+        - {name: api_key_id, in: query, description: "One API key's actions. Sign-ins and account security changes are left out.", schema: {type: string, pattern: "^key_", maxLength: 64}}
+        - {name: action, in: query, description: "An action name, or a prefix of one: `instances.`, `sign_in.`, `account_security.`.", schema: {type: string, maxLength: 96}}
+        - {name: resource_type, in: query, description: "A resource type such as `ssh_key`, or an id prefix such as `sshk`. Actions only.", schema: {type: string, maxLength: 32}}
+        - {name: resource_id, in: query, description: "One resource's actions.", schema: {type: string, maxLength: 64}}
+        - {name: outcome, in: query, description: "`allowed`: what the platform let happen (it may still have failed); `refused`: what it refused.", schema: {type: string, enum: [allowed, refused]}}
+        - {name: kind, in: query, description: "One kind of row.", schema: {type: string, enum: [action, sign_in, account_security]}}
+        - {name: from, in: query, description: "Inclusive, RFC 3339. Earlier than 13 months ago is read as 13 months ago.", schema: {type: string, format: date-time}}
+        - {name: to, in: query, description: "Exclusive, RFC 3339.", schema: {type: string, format: date-time}}
+        - {name: limit, in: query, description: "Rows in this CSV.", schema: {type: integer, minimum: 1, maximum: 5000, default: 5000}}
+        - {name: cursor, in: query, description: "The previous request's `Pantech-Next-Cursor`, with the same filters.", schema: {type: string, maxLength: 1024}}
+      responses:
+        200:
+          description: The CSV.
+          headers:
+            Pantech-Next-Cursor:
+              description: The cursor for the next request; empty on the last.
+              schema:
+                type: string
+          content:
+            "text/csv; charset=utf-8":
+              schema:
+                type: string
+        400:
+          description: "`INVALID_QUERY` or `INVALID_FILTER`."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        402:
+          description: |-
+            `PRO_REQUIRED`: the organization has never had Pantech Pro, or a suspension pauses it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days. Coverage, streaming and alerts go on, but this page waits for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
+            After Pro lapses (grace ended unpaid, or a cancelled Pro reached its period's end) this read keeps working for the time Pro covered.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        422:
+          description: "`FILTER_BY_MEMBER`."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: "`AUDIT_LOG_UNAVAILABLE`."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
   /public/v1/billing/focus:
     get:
       tags:
@@ -619,7 +788,7 @@ paths:
         - Databases
       summary: List database engines
       description: |-
-        The engines and version lines you can create a managed database with: PostgreSQL, MySQL and MariaDB, long-term-support lines only. A version appears only while it is offered for new databases, and `zones` lists the zones it can be created in. An engine with no offered version has an empty `versions` list.
+        The engines and version lines you can create a managed database with: PostgreSQL, MySQL and MariaDB (long-term-support lines only), and Valkey 8.1 where Managed Valkey is on for your organization. A version appears only while it is offered for new databases, and `zones` lists the zones it can be created in. An engine with no offered version has an empty `versions` list.
 
         Use `engine` and a `version` from here, and a zone from that version's `zones`, in *Create a database*.
 
@@ -1271,7 +1440,7 @@ paths:
       description: |-
         Deletes the database. Its hostname is removed first, then its server is retired. Its data is deleted and cannot be recovered, and billing for it stops. Snapshots you took yourself are kept and stay billed until you delete them.
 
-        Once the delete succeeds, the part of the database's upfront payment that no invoice has drawn yet goes back to your organization's credit balance, never to the card. Usage up to the delete is invoiced as usual. A delete that fails returns nothing.
+        Once the delete succeeds, the part of the database's upfront payment that no invoice has drawn yet goes back to your organization's credit balance, never to the card. For an order paid on or after 31 December 2026, what the database used since your last invoice is kept from that payment first: every started hour, at least one full hour once it has run. The kept part pays your next invoice, and any of it the invoice does not need comes back to your credit then. Usage up to the delete is invoiced as usual. A delete that fails returns nothing.
 
         Returns `202 Accepted` with an `operation_id` (also in the `Location` header). The change happens in the background: poll `GET /public/v1/operations/{operation_id}`, or stream `/events`, until `status` is `succeeded` or `failed`; a failed operation carries a stable `failure.code` and a readable `failure.reason`.
 
@@ -1376,7 +1545,7 @@ paths:
         - Databases
       summary: Replace access rules
       description: |-
-        Replaces the database's whole allow-list. Each rule allows TCP to the engine's port (5432 for PostgreSQL, 3306 for MySQL and MariaDB) from one IPv4 CIDR. Send `[]` to remove every rule. To let one instance in, allow its address as a `/32`: in a standard zone, use the instance's `private_network_ip` after *Add a private database network interface*.
+        Replaces the database's whole allow-list. Each rule allows TCP to the engine's port (5432 for PostgreSQL, 3306 for MySQL and MariaDB, 6379 for Valkey) from one IPv4 CIDR. Send `[]` to remove every rule. To let one instance in, allow its address as a `/32`: in a standard zone, use the instance's `private_network_ip` after *Add a private database network interface*.
 
         Limits: an IPv4 CIDR with a prefix of `/8` or longer (host bits are masked, so an address written with a shorter prefix is stored as the start of its range); never `0.0.0.0/0`; at most 50 rules; no range twice. These rules plus the ranges added by attached security groups may total at most 1024.
 
@@ -1506,7 +1675,7 @@ paths:
       description: |-
         Replaces the set of your security groups attached to the database; `[]` detaches every group. At most 5, each one of your own security groups in the database's zone that is not being deleted or failed. Another organization's group is reported as not found.
 
-        A group is only a **source of address ranges** for the database: each of its **ingress** rules whose protocol is `tcp` or `all`, whose ports include the engine's port (5432 or 3306; a range such as `3000-4000`, or all ports, counts) and whose CIDR is IPv4 with a prefix of `/8` or longer adds its CIDR to the database's allow-list, beside its own access rules. Every other rule (other ports, egress, `udp`, `icmp`, `0.0.0.0/0` and anything wider than `/8`, IPv6) is ignored for the database and listed in `ignored_security_group_rules` with the reason. The group itself is never applied to the database server, and SSH to it is never opened. The database's access rules plus the ranges its groups add may total at most 1024.
+        A group is only a **source of address ranges** for the database: each of its **ingress** rules whose protocol is `tcp` or `all`, whose ports include the engine's port (5432, 3306 or 6379; a range such as `3000-4000`, or all ports, counts) and whose CIDR is IPv4 with a prefix of `/8` or longer adds its CIDR to the database's allow-list, beside its own access rules. Every other rule (other ports, egress, `udp`, `icmp`, `0.0.0.0/0` and anything wider than `/8`, IPv6) is ignored for the database and listed in `ignored_security_group_rules` with the reason. The group itself is never applied to the database server, and SSH to it is never opened. The database's access rules plus the ranges its groups add may total at most 1024.
 
         When an attached group's rules change, the database is updated automatically. A group cannot be deleted while a database uses it (`409 SECURITY_GROUP_ATTACHED_TO_DATABASE`); detach it here first.
 
@@ -2024,8 +2193,26 @@ paths:
                 $ref: "#/components/schemas/Accepted"
         401:
           $ref: "#/components/responses/Unauthenticated"
+        409:
+          description: |-
+            `ACCOUNT_SUSPENDED`: an invoice is overdue, or the organization was suspended for non-payment. Pay the outstanding invoice in the console, then retry.
+            `DATABASE_RESIZE_IN_PROGRESS`: a plan resize of this database is already running. Wait for its operation to finish, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
         413:
           $ref: "#/components/responses/PayloadTooLarge"
+        422:
+          description: |-
+            `VALIDATION_FAILED`: a field is invalid. Each entry of `errors` names the `field` and its `code`:
+            `plan_slug` `INVALID_DATABASE_RESIZE`: the plan does not exist, is not active, or is the database's current plan. Choose another active plan from `GET /public/v1/plans`.
+            `plan_slug` `DATABASE_RESIZE_STORAGE_CAP_EXCEEDED`: the database's current storage is larger than the target plan allows, and storage cannot shrink. Choose a plan that supports the current `data_volume_size_gb`.
+            `UNKNOWN_FIELD`: the body has a field this endpoint does not take (named in `field`). Remove it or fix its spelling.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
   /public/v1/databases/{database_id}/metrics:
     get:
       tags:
@@ -13643,6 +13830,8 @@ paths:
       description: |-
         Deletes the instance and its root disk; this cannot be undone. Attached volumes are detached and kept, not deleted. Release its public IP and delete port forwarding rules that point at it first.
 
+        Once the delete succeeds, the part of the instance's upfront payment that no invoice has drawn yet goes back to your organization's credit balance, never to the card. For an order paid on or after 31 December 2026, what the instance used since your last invoice is kept from that payment first: every started hour, at least one full hour once it has run, at the instance's own prices (a VM without a public address is priced without one). The kept part pays your next invoice, and any of it the invoice does not need comes back to your credit then.
+
         A one-click app instance is the exception for the address Pantech attached for it in a VPC (`app_settings.public_ip`): the call releases that address first and returns its operation, with `resource_id` the instance, and the instance is deleted automatically about a minute later. Everything else Pantech created for the app (its own firewall and any subnet rules added with `POST /public/v1/instances/{instance_id}/app/subnet-rules`) is removed once the instance is gone. Resources of your own are never removed.
 
         Returns `202 Accepted` with an `operation_id` (also in the `Location` header). The change happens in the background: poll `GET /public/v1/operations/{operation_id}`, or stream `/events`, until `status` is `succeeded` or `failed`; a failed operation carries a stable `failure.code` and a readable `failure.reason`.
@@ -15666,6 +15855,315 @@ paths:
             "application/problem+json":
               schema:
                 $ref: "#/components/schemas/Problem"
+  /public/v1/instances/{instance_id}/public-ips:
+    get:
+      tags:
+        - Public IPs
+      summary: "List an instance's public IPs"
+      description: |-
+        The static NAT public IPs attached to this VPC instance. Each one shows the private address it maps to (`guest_ip`). Where `is_secondary_ip` is true, add that private address inside the instance's operating system, or the public IP gets no answer.
+
+        **Scope:** `read`.
+      operationId: listInstancePublicIPs
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 53
+      parameters:
+        - name: instance_id
+          in: path
+          required: true
+          description: "The resource's id."
+          schema:
+            type: string
+      responses:
+        200:
+          description: "The instance's public IPs."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicIPList"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          description: |-
+            `RESOURCE_NOT_FOUND`: no instance with this id in your organization, or the id is not an instance id (`vm_…`). Check the id.
+            `NOT_FOUND`: public IPs are not offered on this platform yet.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          $ref: "#/components/responses/QuotaUnavailable"
+    post:
+      tags:
+        - Public IPs
+      summary: Add several public IPs to an instance
+      description: |-
+        Gives a VPC instance several static NAT public IPs in one request. `count` reserves that many new addresses, `public_ip_ids` attaches addresses you already hold, and you can send both. An instance holds up to 11. An address in `public_ip_ids` that is on another instance moves to this one.
+
+        The request is accepted or refused as a whole: if one address cannot be added, or a limit would be passed, nothing changes. Once accepted, each address is set up on its own, so follow every operation: one can fail while the others succeed.
+
+        Returns `202 Accepted` with one entry in `data` per address: those in `public_ip_ids` first, in the order sent, then the new ones. Each entry's `resource_id` is the public IP. Poll `GET /public/v1/operations/{operation_id}` for each, until `status` is `succeeded` or `failed`. An address that was already on this instance has an empty `operation_id`.
+
+        If no public IP maps to the instance's main private address yet, one of these does: normally the first in `data`. Every other one maps to an extra private address, which you must add inside the instance's operating system. Once the operations finish, read `is_secondary_ip` and `guest_ip` in *List an instance's public IPs* to see which is which.
+
+        Each new address is billed monthly: see *Price a public IP*. Send an `Idempotency-Key`. A retry with the same key returns the original operations instead of adding more addresses.
+
+        **Scope:** `write`.
+      operationId: addInstancePublicIPs
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 54
+      parameters:
+        - name: instance_id
+          in: path
+          required: true
+          description: "The resource's id."
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddInstancePublicIPsRequest"
+      responses:
+        202:
+          description: "Accepted. Follow each `operation_id` until it finishes."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicIPChangeList"
+        400:
+          description: |-
+            `IDEMPOTENCY_KEY_REQUIRED`: the `Idempotency-Key` header is missing. Send a new unique value, such as a UUID, with every write.
+            `INVALID_IDEMPOTENCY_KEY`: the `Idempotency-Key` header is longer than 255 characters. Use a shorter value.
+            `INVALID_REQUEST_BODY`: the body is not a single valid JSON object. Send one JSON object with the fields documented for this endpoint.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: this API key has only the `read` scope. Use a key with `write` access.
+            `FORBIDDEN`: the member who created this key may not do this in the organization, or has left it. Use a key created by an owner or admin.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server. An owner can turn it on in the console under Organization › AI apps.
+            `STATIC_NAT_LIMIT_EXCEEDED`: the new addresses would take your organization past its limit of static NAT public IPs, counted across all its projects (5 by default). Ask for fewer, release some, or contact support for a higher limit.
+            `PUBLIC_IP_LIMIT_EXCEEDED`: the new addresses would take your organization past its limit of public IPs of any purpose (20 by default). Ask for fewer, release some, or contact support for a higher limit.
+            `INSTANCE_STATIC_NAT_LIMIT_EXCEEDED`: the instance would hold more than 11 static NAT addresses. Add fewer, or detach some first.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `RESOURCE_NOT_FOUND`: the instance, or one of `public_ip_ids`, is not in your organization. Check the ids.
+            `NOT_FOUND`: public IPs are not offered on this platform yet.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        409:
+          description: |-
+            `NETWORK_NOT_READY`: the instance is not in an active private network (VPC). Public IPs can only be added there.
+            `PUBLIC_IP_NOT_STATIC_NAT`: only static NAT addresses can be attached or detached; port forwarding and load balancer addresses use their rules.
+            `INVALID_RESOURCE_STATE`: one of the addresses cannot change now, for example while it is being created or released. Wait for its current operation to finish, then retry.
+            `IDEMPOTENCY_CONFLICT`: this `Idempotency-Key` was already used for a different set. Use a new key for a different request.
+            `ACCOUNT_SUSPENDED`: an invoice is overdue, or the organization was suspended for non-payment. Pay the outstanding invoice in the console, then retry.
+            `CONCURRENT_UPDATE`: one of the addresses changed while this request was being processed. Retry the request; if it repeats, read the addresses first.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
+        422:
+          description: |-
+            `VALIDATION_FAILED`: a field is invalid. Each entry of `errors` names the `field` and its `code`:
+            `count` `REQUIRED`: send `count`, `public_ip_ids` or both.
+            `count` `OUT_OF_RANGE`: send 0 to 11.
+            `public_ip_ids` `TOO_MANY`: a request can name at most 11 addresses, counting new ones.
+            `public_ip_ids` `NOT_IN_INSTANCE_NETWORK`: an address belongs to another private network.
+            `public_ip_ids[n]` `INVALID_ID`, `DUPLICATE`: the id is not a public IP id, or is sent twice.
+            `UNKNOWN_FIELD`: the body has a field this endpoint does not take (named in `field`). Remove it or fix its spelling.
+            With no `errors` entry: the platform refused the request, for example because the instance is deleted.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+            `PROVISIONING_UNAVAILABLE`: the provisioning service is temporarily unavailable. Wait a few seconds, then retry with the same `Idempotency-Key`.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/instances/{instance_id}/public-ips/detach:
+    post:
+      tags:
+        - Public IPs
+      summary: Detach several public IPs from an instance
+      description: |-
+        Detaches static NAT public IPs from an instance in one request. You keep the addresses, and still pay for them, until you release each one (`DELETE /public/v1/public-ips/{public_ip_id}`) or attach it again.
+
+        The request is accepted or refused as a whole: if one address is on a different instance, nothing is detached. An address that is already detached is left as it is. Once accepted, each address is detached on its own, so follow every operation.
+
+        Returns `202 Accepted` with one entry in `data` per address, in the order sent. An address that was already detached has an empty `operation_id`. Send an `Idempotency-Key`: a retry with the same key returns the original operations.
+
+        Detaching an address also removes the extra private address it mapped to, so remove that address from the instance's operating system too.
+
+        **Scope:** `write`.
+      operationId: detachInstancePublicIPs
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 55
+      parameters:
+        - name: instance_id
+          in: path
+          required: true
+          description: "The resource's id."
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DetachInstancePublicIPsRequest"
+      responses:
+        202:
+          description: "Accepted. Follow each `operation_id` until it finishes."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicIPChangeList"
+        400:
+          description: |-
+            `IDEMPOTENCY_KEY_REQUIRED`: the `Idempotency-Key` header is missing. Send a new unique value, such as a UUID, with every write.
+            `INVALID_IDEMPOTENCY_KEY`: the `Idempotency-Key` header is longer than 255 characters. Use a shorter value.
+            `INVALID_REQUEST_BODY`: the body is not a single valid JSON object. Send one JSON object with the fields documented for this endpoint.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: this API key has only the `read` scope. Use a key with `write` access.
+            `FORBIDDEN`: the member who created this key may not do this in the organization, or has left it. Use a key created by an owner or admin.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server. An owner can turn it on in the console under Organization › AI apps.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `RESOURCE_NOT_FOUND`: the instance, or one of `public_ip_ids`, is not in your organization. Check the ids.
+            `NOT_FOUND`: public IPs are not offered on this platform yet.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        409:
+          description: |-
+            `PUBLIC_IP_ON_ANOTHER_INSTANCE`: one of the addresses is attached to a different instance. Check which instance each one is on, then retry.
+            `PUBLIC_IP_NOT_STATIC_NAT`: only static NAT addresses can be attached or detached; port forwarding and load balancer addresses use their rules.
+            `INVALID_RESOURCE_STATE`: one of the addresses cannot change now, for example while it is being created or released. Wait for its current operation to finish, then retry.
+            `IDEMPOTENCY_CONFLICT`: this `Idempotency-Key` was already used for a different set. Use a new key for a different request.
+            `CONCURRENT_UPDATE`: one of the addresses changed while this request was being processed. Retry the request; if it repeats, read the addresses first.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
+        422:
+          description: |-
+            `VALIDATION_FAILED`: a field is invalid. Each entry of `errors` names the `field` and its `code`:
+            `public_ip_ids` `REQUIRED`: send the addresses to detach.
+            `public_ip_ids` `TOO_MANY`: a request can name at most 11 addresses.
+            `public_ip_ids[n]` `INVALID_ID`, `DUPLICATE`: the id is not a public IP id, or is sent twice.
+            `UNKNOWN_FIELD`: the body has a field this endpoint does not take (named in `field`). Remove it or fix its spelling.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+            `PROVISIONING_UNAVAILABLE`: the provisioning service is temporarily unavailable. Wait a few seconds, then retry with the same `Idempotency-Key`.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
   /public/v1/instances/{instance_id}/snapshot-schedule:
     get:
       tags:
@@ -17297,7 +17795,7 @@ paths:
       description: |-
         Server-Sent Events for one operation: an `operation` event (data: the Operation) each time it changes, ending when it succeeds or fails. A `: keepalive` comment is sent while it is idle. Use it instead of polling.
 
-        If the stream stops before the operation finishes, its last event is `error`, with data `{"code", "detail", "request_id"}`: `OPERATION_STREAM_UNAVAILABLE` after 30 seconds of failing to read the operation, `UNAUTHENTICATED` within 30 seconds of the key being revoked or expiring, or `OPERATION_STREAM_TIMEOUT` after 15 minutes open. Reconnect, or poll `GET /public/v1/operations/{operation_id}`.
+        If the stream stops before the operation finishes, its last event is `error`, with data `{"code", "detail", "request_id"}`: `OPERATION_STREAM_UNAVAILABLE` after 30 seconds of failing to read the operation, `UNAUTHENTICATED` within 30 seconds of the key being revoked or expiring, `API_KEY_CHANGED` within 30 seconds of the key's scopes, key policy or expiry being changed in the console (reconnect to continue under the new settings), or `OPERATION_STREAM_TIMEOUT` after 15 minutes open. Reconnect, or poll `GET /public/v1/operations/{operation_id}`.
 
         **Scope:** `read`.
       operationId: streamOperation
@@ -17614,11 +18112,20 @@ paths:
         401:
           $ref: "#/components/responses/Unauthenticated"
         403:
-          $ref: "#/components/responses/Forbidden"
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `write` scope. Use a key with that scope.
+            `FORBIDDEN`: the member who created the key may not do this in the organization. Use a key created by an owner or admin.
+            `ACCESS_DENIED`: this key or member may not create load balancers or, when `security` is sent, may not change load balancer security (`load_balancers:UpdateSecurity`). Ask an owner or admin for that permission, or leave `security` out.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server. An owner can turn it on in the console under Organization › AI apps.
+            `LOAD_BALANCER_SECURITY_NOT_ENABLED`: `security` turns something on, and load balancer security is not enabled for your organization yet. Leave `security` out, or contact support to have it turned on.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
         404:
           description: |-
             `RESOURCE_NOT_FOUND`: the public IP, subnet or an instance does not exist in your organization. Check the ids.
-            `NOT_FOUND`: load balancers are not offered on this platform yet.
+            `NOT_FOUND`: load balancers are not offered on this platform yet, or `security` turns something on and load balancer security is not offered on this platform yet (leave `security` out).
           content:
             "application/problem+json":
               schema:
@@ -17661,6 +18168,11 @@ paths:
             `certificate_id` `LOAD_BALANCER_TLS_FIELDS_NOT_ALLOWED`: `certificate_id`, `tls_policy` and `redirect_http` apply to `https` listeners only.
             `tls_policy` `INVALID_TLS_POLICY`: use `modern` or `tls13`.
             `public_port` `LOAD_BALANCER_PORT_RESERVED`: an `appliance` load balancer cannot listen on 8404 or 8405; those ports run the load balancer itself. With `redirect_http`, port 80 is the redirect's and cannot be the listener's.
+            `security.*` (such as `security.waf.mode` or `security.rate_limits[0].path_prefix`): `INVALID_WAF_MODE`, `INVALID_PARANOIA_LEVEL`, `INVALID_BODY_INSPECT_LIMIT`, `TOO_MANY_RULE_IDS`, `INVALID_RULE_ID`, `TOO_MANY_EXCLUSIONS`, `INVALID_PATH_PREFIX`, `INVALID_RULE_IDS`, `TOO_MANY_RATE_LIMITS`, `INVALID_RATE_LIMIT`, `INVALID_RATE_LIMIT_WINDOW`, `INVALID_RATE_LIMIT_KEY`, `INVALID_RATE_LIMIT_ACTION`, `INVALID_CIDR`, `TOO_MANY_CIDRS`, `INVALID_COUNTRY`, `TOO_MANY_COUNTRIES`, `GEO_BOTH_LISTS`, `GEO_NEEDS_WAF`, `INVALID_TRUSTED_PROXY_PRESET`, `INVALID_TRUSTED_PROXY_HEADER`, `INVALID_CIDR_PRESET`: the same rules as `PUT /public/v1/load-balancers/{load_balancer_id}/security`. Every field is checked, even when the settings turn nothing on.
+            `security` `LOAD_BALANCER_SECURITY_NOT_SUPPORTED`: security works on HTTP requests, so it needs an `https` `appliance` load balancer. Send `protocol` `https` with `kind` `appliance`, or leave `security` out.
+            `security.waf.mode` `LOAD_BALANCER_WAF_UNAVAILABLE`: WAF is not offered in this zone yet. Create the load balancer without WAF (`waf.mode` `off`), or in another zone.
+            `security.waf.mode` `LOAD_BALANCER_WAF_APPLIANCE_TOO_SMALL`: WAF needs an appliance of at least 2 vCPUs built for WAF, and this zone cannot build one. Create the load balancer without WAF, or in another zone.
+            `security.geo` `LOAD_BALANCER_GEO_TOO_LARGE`: the selected countries have more than 150,000 address ranges. Choose fewer countries, or allow the countries you serve instead of blocking the others.
             `UNKNOWN_FIELD`: the body has a field this endpoint does not take (named in `field`). Remove it or fix its spelling.
           content:
             "application/problem+json":
@@ -17673,6 +18185,7 @@ paths:
             `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
             `PROVISIONING_UNAVAILABLE`: the provisioning service is temporarily unavailable. Wait a few seconds, then retry with the same `Idempotency-Key`.
             `CERTIFICATES_UNAVAILABLE`: an `https` listener needs certificates, which are not available on this platform yet. Use `tcp`, or try again later.
+            `SECURITY_DATA_UNAVAILABLE`: the Cloudflare ranges or country data that `security` uses are not available right now, and nothing was created. Retry after `Retry-After` seconds with the same `Idempotency-Key`.
           content:
             "application/problem+json":
               schema:
@@ -17958,7 +18471,7 @@ paths:
         - **Country rules** are part of the WAF add-on.
         - **Rate limits, IP lists, trusted proxies and `cidr_presets`** are free.
 
-        Returns `202 Accepted` with an `operation_id`. Settings that change nothing return an empty `operation_id`. Needs the `load_balancers:UpdateSecurity` permission. Available once load balancer security is enabled for your organization.
+        Returns `202 Accepted` with an `operation_id`. Settings that change nothing return an empty `operation_id`. Needs the `load_balancers:UpdateSecurity` permission.
 
         **Scope:** `write`.
       operationId: setLoadBalancerSecurity
@@ -18553,6 +19066,7 @@ paths:
             `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server. An owner can turn it on in the console under Organization › AI apps.
             `STATIC_NAT_LIMIT_EXCEEDED`: your organization has reached its limit of static NAT public IPs, counted across all its projects (5 by default). Release one you no longer need, or contact support for a higher limit.
             `PUBLIC_IP_LIMIT_EXCEEDED`: your organization has reached its limit of public IPs of any purpose (20 by default). Release one you no longer need, or contact support for a higher limit.
+            `INSTANCE_STATIC_NAT_LIMIT_EXCEEDED`: the instance has reached the number of static NAT addresses one instance can hold (11). Detach or release one first.
           content:
             "application/problem+json":
               schema:
@@ -18568,7 +19082,6 @@ paths:
         409:
           description: |-
             `NETWORK_NOT_READY`: public IPs can only be added to an active VPC network. Wait for the network to be active.
-            `INSTANCE_ALREADY_HAS_PUBLIC_IP`: the instance already has a public IP. Release it before adding another.
             `ACCOUNT_SUSPENDED`: an invoice is overdue, or the organization was suspended for non-payment. Pay the outstanding invoice in the console, then retry.
             `CONCURRENT_UPDATE`: the resource changed while this request was being processed. Retry the request; if it repeats, read the resource first.
           content:
@@ -18820,7 +19333,7 @@ paths:
         - Public IPs
       summary: Attach a public IP to an instance
       description: |-
-        Points a static NAT public IP at an instance in the same private network (VPC), keeping the address. Use it to move an address from one instance to another without releasing it: you keep the same IP and pay for it once. If the address is attached elsewhere it moves; the instance must not already have a static NAT address of its own.
+        Points a static NAT public IP at an instance in the same private network (VPC), keeping the address. Use it to move an address from one instance to another without releasing it: you keep the same IP and pay for it once. If the address is attached elsewhere it moves. An instance holds up to 11. To add several at once, see *Add several public IPs to an instance*.
 
         Returns `202 Accepted` with an `operation_id` (also in the `Location` header). Poll `GET /public/v1/operations/{operation_id}`, or stream `/events`, until `status` is `succeeded` or `failed`. While it runs the address shows `in_sync: false`. Send an `Idempotency-Key`; a change that changes nothing returns an empty `operation_id`.
 
@@ -18879,7 +19392,15 @@ paths:
         401:
           $ref: "#/components/responses/Unauthenticated"
         403:
-          $ref: "#/components/responses/Forbidden"
+          description: |-
+            `INSUFFICIENT_SCOPE`: this API key has only the `read` scope. Use a key with `write` access.
+            `FORBIDDEN`: the member who created this key may not do this in the organization, or has left it. Use a key created by an owner or admin.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server. An owner can turn it on in the console under Organization › AI apps.
+            `INSTANCE_STATIC_NAT_LIMIT_EXCEEDED`: the instance has reached the number of static NAT addresses one instance can hold (11). Detach or release one first.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
         404:
           description: |-
             `RESOURCE_NOT_FOUND`: no public IP with this id in your organization, or the id is not a public IP id (`pip_…`). Check the id.
@@ -18891,7 +19412,6 @@ paths:
         409:
           description: |-
             `PUBLIC_IP_NOT_STATIC_NAT`: only a static NAT address can be attached or detached; port forwarding and load balancer addresses use their rules.
-            `INSTANCE_ALREADY_HAS_PUBLIC_IP`: the instance already has a static NAT address. Detach or release that one first.
             `INVALID_RESOURCE_STATE`: the public IP cannot do this in its current state, for example while it is being created or deleted. Wait for its current operation to finish, then retry.
             `CONCURRENT_UPDATE`: the resource changed while this request was being processed. Retry the request; if it repeats, read the resource first.
           content:
@@ -21205,6 +21725,248 @@ paths:
           $ref: "#/components/responses/RateLimited"
         503:
           description: "Service unavailable."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/kubernetes-clusters/{cluster_id}/costs:
+    get:
+      tags:
+        - Kubernetes
+      summary: Get a cluster's cost breakdown
+      description: |-
+        What the cluster's nodes cost over a window of days, and how that cost splits between your workloads, capacity nobody used (`idle_minor`) and what runs the cluster itself (`shared_minor`: system namespaces, capacity the nodes keep back for Kubernetes, and the control node). Per node and day: the node's price for this account times the hours it ran; split into a CPU part and a memory part (a vCPU-hour weighs as much as 7.5 GiB-hours); each workload takes, of each, the larger of what it requested and what it used, over the node's capacity. `allocated_minor + idle_minor + shared_minor = total_minor`, the items add up to `allocated_minor`, and each day adds up too. Amounts are null (`priced` false) when the nodes cannot be priced right now; usage figures are still given. `forecast` is this month so far plus the mean of the last complete days (up to seven) for each day left, or null before a first complete day. Figures come from the cluster's read-only cost add-on every five minutes; `status.state` says whether it is collecting (see `GET …/cost-insights`). Names of namespaces and workloads are yours and are never shared outside Pantech. Never cached.
+
+        **Scope:** `read`. **Action:** `kubernetes:ReadCosts`.
+      operationId: getKubernetesClusterCosts
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 2650
+      parameters:
+        - name: cluster_id
+          in: path
+          required: true
+          description: "The cluster's id (`k8s_…`)."
+          schema:
+            type: string
+        - name: from
+          in: query
+          required: false
+          description: "The first day, `YYYY-MM-DD` (UTC). Defaults to 30 days before `to`."
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: false
+          description: "The day after the last, `YYYY-MM-DD` (UTC), so it is not included. Defaults to tomorrow, so today counts. At most 92 days after `from`."
+          schema:
+            type: string
+            format: date
+        - name: group_by
+          in: query
+          required: false
+          description: "`namespace` (the default) or `workload`."
+          schema:
+            type: string
+            enum: [namespace, workload]
+      responses:
+        200:
+          description: The cost breakdown.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KubernetesClusterCosts"
+        400:
+          description: |-
+            `INVALID_COST_WINDOW`: `from` or `to` is not a day, `from` is not before `to`, or they are more than 92 days apart.
+            `INVALID_COST_GROUP_BY`: `group_by` is not `namespace` or `workload`.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          description: "`KUBERNETES_CLUSTER_NOT_FOUND`: no cluster with this id in your organization, or it was deleted."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        422:
+          description: "`KUBERNETES_COST_WINDOW_TOO_LARGE`: the cluster's usage over the window is too large to answer at once. Ask for a shorter window."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: "`KUBERNETES_COSTS_UNAVAILABLE`: the breakdown cannot be read right now. Try again in a minute."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/kubernetes-clusters/{cluster_id}/cost-recommendations:
+    get:
+      tags:
+        - Kubernetes
+      summary: Get a cluster's cost recommendations
+      description: |-
+        Over the last week: request changes for your workloads' containers, and advice for each node pool. A workload recommendation says to `increase`, `decrease` or `keep` a container's CPU request (in cores) or memory request (in bytes), with a reason in one sentence and, for a decrease, what it would save a month at this cluster's node prices (`monthly_saving_minor`, null when it cannot be priced). Nothing is changed for you: apply a change in your manifests. A node pool's `verdict` is `right_size`, `too_small` (its workloads hold over 85% of its CPU or memory), `too_big` (under 35% of both; `suggested_workers` is the fewest workers that keep both under 70%) or `not_enough_data` (under three days of figures). Never cached.
+
+        **Scope:** `read`. **Action:** `kubernetes:ReadCosts`.
+      operationId: getKubernetesClusterCostRecommendations
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 2651
+      parameters:
+        - name: cluster_id
+          in: path
+          required: true
+          description: "The cluster's id (`k8s_…`)."
+          schema:
+            type: string
+      responses:
+        200:
+          description: The recommendations.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KubernetesClusterCostRecommendations"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          description: "`KUBERNETES_CLUSTER_NOT_FOUND`: no cluster with this id in your organization, or it was deleted."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: "`KUBERNETES_COSTS_UNAVAILABLE`: the recommendations cannot be read right now. Try again in a minute."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/kubernetes-clusters/{cluster_id}/cost-insights:
+    get:
+      tags:
+        - Kubernetes
+      summary: Get a cluster's cost insights setting
+      description: |-
+        Whether the cluster's costs are collected, and how collection is going. Collection is on for every cluster until you turn it off. It runs a read-only add-on in the cluster (a ServiceAccount `pantech-cost-reader` in `kube-system` with a ClusterRole that can read nodes, pods and workloads, and cannot read Secrets, ConfigMaps or ServiceAccounts). `status.state` is `collecting`, `waiting` (nothing measured yet), `off` (you turned it off), `paused` (paused by Pantech), `excluded`, `not_running` (the cluster is not running), `unreachable` (the cluster did not answer) or `usage_unavailable` (requests are read, but usage is not: the cluster's metrics-server add-on is off). Never cached.
+
+        **Scope:** `read`. **Action:** `kubernetes:ReadCosts`.
+      operationId: getKubernetesClusterCostInsights
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 2652
+      parameters:
+        - name: cluster_id
+          in: path
+          required: true
+          description: "The cluster's id (`k8s_…`)."
+          schema:
+            type: string
+      responses:
+        200:
+          description: The setting and its state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KubernetesClusterCostInsights"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          description: "`KUBERNETES_CLUSTER_NOT_FOUND`: no cluster with this id in your organization, or it was deleted."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: "`KUBERNETES_COSTS_UNAVAILABLE`: the setting cannot be read right now. Try again in a minute."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+    put:
+      tags:
+        - Kubernetes
+      summary: Turn a cluster's cost insights on or off
+      description: |-
+        `enabled: false` stops collecting the cluster's costs and removes its read-only cost add-on within about five minutes; figures already collected are kept for 90 days. `enabled: true` installs the add-on again and collection resumes. Setting it to what it already is changes nothing.
+
+        **Scope:** `write`. **Action:** `kubernetes:ManageInsights`.
+      operationId: setKubernetesClusterCostInsights
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 2653
+      parameters:
+        - name: cluster_id
+          in: path
+          required: true
+          description: "The cluster's id (`k8s_…`)."
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetKubernetesCostInsightsRequest"
+      responses:
+        200:
+          description: The setting and its state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KubernetesClusterCostInsights"
+        400:
+          description: |-
+            `IDEMPOTENCY_KEY_REQUIRED`: the `Idempotency-Key` header is missing. Send a new unique value, such as a UUID, with every write.
+            `INVALID_IDEMPOTENCY_KEY`: the `Idempotency-Key` header is longer than 255 characters. Use a shorter value.
+            `INVALID_REQUEST_BODY`: the body is not a single valid JSON object. Send one JSON object with the fields documented for this endpoint.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          description: "`KUBERNETES_CLUSTER_NOT_FOUND`: no cluster with this id in your organization, or it was deleted."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        413:
+          $ref: "#/components/responses/PayloadTooLarge"
+        422:
+          description: "`VALIDATION_FAILED`: `enabled` is missing."
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: "`KUBERNETES_COSTS_UNAVAILABLE`: the setting cannot be changed right now. Try again in a minute."
           content:
             "application/problem+json":
               schema:
@@ -24313,6 +25075,752 @@ paths:
         503:
           description: |-
             `WEBHOOKS_UNAVAILABLE`: webhooks are not available on this deployment yet. Try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/alert-rules:
+    get:
+      tags:
+        - Alerts
+      summary: List alert rules
+      description: |-
+        Your organization's alert rules (Monitoring and alerts, part of Pantech Pro), and where the database alert rules are (they stay on each database).
+
+        Types and their parameters (defaults in brackets; each is one rule per organization):
+        - `vm_burst`: `count` [5] servers created within `window_minutes` [10]. Checked every minute.
+        - `delete_burst`: `count` [3] servers, databases or volumes deleted within `window_minutes` [10]. Every minute.
+        - `spend_spike`: today's spend at `multiplier_percent` [200] of the 14-day daily average (0 turns the comparison off), or over `daily_budget_minor` / `monthly_budget_minor` [0, none] in the account's currency's minor units. Hourly.
+        - `sign_in_new_country`: a member signed in from a country they had not signed in from before. Every minute.
+        - `failed_sign_ins`: `count` [5] failed sign-ins of one member within `window_minutes` [15]. Every minute.
+        - `api_key_new_location`: an API key used from an IP address it has not used in `lookback_days` [30]. Every minute.
+        - `team_change`: a member added or removed, or raised to admin or owner. Every minute.
+        - `risky_network`: a security group or subnet firewall rule opens TCP 22 (SSH) or 3389 (RDP) to `0.0.0.0/0` or `::/0`. Every minute.
+        - `high_egress`: a server's last hour of outbound traffic at `multiplier_percent` [500] of its 7-day hourly average and at least `floor_mb` [1024] MB. Hourly.
+
+        Every rule fires at most once per `cooldown_minutes` [60, 5 to 10080]; a threshold rule fires when it is crossed and recovers, silently, when it is not. Alerts only tell: nothing is ever blocked or changed.
+
+        **Scope:** `read`.
+      operationId: listAlertRules
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 2600
+      responses:
+        200:
+          description: "Alert rules."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertRuleList"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        402:
+          description: |-
+            `PRO_REQUIRED`: the organization has never had Pantech Pro, or a suspension pauses it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days. Coverage, streaming and alerts go on, but this page waits for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
+            After Pro lapses (grace ended unpaid, or a cancelled Pro reached its period's end) this read keeps working for the time Pro covered.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `read` scope. Use a key with that scope.
+            `ACCESS_DENIED`: the member who created the key lacks `alerts:Read`. Use a key created by someone who has it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `ALERTS_UNAVAILABLE`: Monitoring and alerts are not available on this deployment yet. Try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+    post:
+      tags:
+        - Alerts
+      summary: Create an alert rule
+      description: |-
+        Adds a rule. One rule per type: a second answers `409 ALERT_RULE_EXISTS`, so a retry of a create that succeeded is answered the same way. Left out: enabled, email and inbox to the owners and admins, a 60-minute cooldown. Only events after the rule is created count.
+
+        **Scope:** `write`.
+      operationId: createAlertRule
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 2601
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAlertRuleRequest"
+      responses:
+        201:
+          description: "The rule."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertRule"
+        400:
+          description: |-
+            `IDEMPOTENCY_KEY_REQUIRED`: the `Idempotency-Key` header is missing. Send a new unique value, such as a UUID, with every write.
+            `INVALID_IDEMPOTENCY_KEY`: the `Idempotency-Key` header is longer than 255 characters. Use a shorter value.
+            `INVALID_REQUEST_BODY`: the body is not a single valid JSON object. Send one JSON object with the fields documented for this endpoint.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        402:
+          description: |-
+            `PRO_REQUIRED`: the organization has no active Pantech Pro (never had it, it lapsed, or a suspension pauses it). Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days: changes wait for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `write` scope. Use a key with that scope.
+            `ACCESS_DENIED`: the member who created the key lacks `alerts:Manage`. Use a key created by someone who has it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        409:
+          description: |-
+            `ALERT_RULE_EXISTS`: your organization already has a rule of this type. Change it instead.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        413:
+          description: |-
+            `REQUEST_TOO_LARGE`: the body is larger than 64 KiB. Send a smaller request.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        422:
+          description: |-
+            `VALIDATION_FAILED`: a field is invalid. Each entry of `errors` names the `field` and its `code`:
+            `type` `REQUIRED` or `UNKNOWN_ALERT_TYPE`; `parameters.<name>` `UNKNOWN_PARAMETER` or `OUT_OF_RANGE`; `parameters` `NOTHING_TO_WATCH`; `channels` `NO_CHANNEL`; `channels.email_recipients` `TOO_MANY_RECIPIENTS`, `INVALID_RECIPIENT` or `NOT_A_MEMBER`; `cooldown_minutes` `OUT_OF_RANGE`.
+            `UNKNOWN_FIELD`: the body has a field this endpoint does not take (named in `field`). Remove it or fix its spelling.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `ALERTS_UNAVAILABLE`: Monitoring and alerts are not available on this deployment yet. Try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/alert-rules/{alert_rule_id}:
+    get:
+      tags:
+        - Alerts
+      summary: Get an alert rule
+      description: |-
+        One of your organization's alert rules.
+
+        **Scope:** `read`.
+      operationId: getAlertRule
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 2607
+      parameters:
+        - name: alert_rule_id
+          in: path
+          required: true
+          description: "The rule's id, e.g. `alr_...`."
+          schema:
+            type: string
+      responses:
+        200:
+          description: "The rule."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertRule"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        402:
+          description: |-
+            `PRO_REQUIRED`: the organization has never had Pantech Pro, or a suspension pauses it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days. Coverage, streaming and alerts go on, but this page waits for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
+            After Pro lapses (grace ended unpaid, or a cancelled Pro reached its period's end) this read keeps working for the time Pro covered.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `read` scope. Use a key with that scope.
+            `ACCESS_DENIED`: the member who created the key lacks `alerts:Read`. Use a key created by someone who has it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `ALERT_RULE_NOT_FOUND` or `NOT_FOUND`: no alert rule with this id exists in your organization.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `ALERTS_UNAVAILABLE`: Monitoring and alerts are not available on this deployment yet. Try again later.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+    patch:
+      tags:
+        - Alerts
+      summary: Change an alert rule
+      description: |-
+        Fields left out keep their value; `parameters` is merged onto the rule's. Any change starts the rule over: it is no longer firing and only events from now on count.
+
+        **Scope:** `write`.
+      operationId: updateAlertRule
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 2602
+      parameters:
+        - name: alert_rule_id
+          in: path
+          required: true
+          description: "The rule's id, e.g. `alr_...`."
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAlertRuleRequest"
+      responses:
+        200:
+          description: "The changed rule."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertRule"
+        400:
+          description: |-
+            `IDEMPOTENCY_KEY_REQUIRED`: the `Idempotency-Key` header is missing. Send a new unique value, such as a UUID, with every write.
+            `INVALID_IDEMPOTENCY_KEY`: the `Idempotency-Key` header is longer than 255 characters. Use a shorter value.
+            `INVALID_REQUEST_BODY`: the body is not a single valid JSON object. Send one JSON object with the fields documented for this endpoint.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        402:
+          description: |-
+            `PRO_REQUIRED`: the organization has no active Pantech Pro (never had it, it lapsed, or a suspension pauses it). Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days: changes wait for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `write` scope. Use a key with that scope.
+            `ACCESS_DENIED`: the member who created the key lacks `alerts:Manage`. Use a key created by someone who has it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `ALERT_RULE_NOT_FOUND` or `NOT_FOUND`: no alert rule with this id exists in your organization.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        409:
+          description: |-
+            `CONFLICT`: the rule was changed at the same time. Read it again and retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        413:
+          description: |-
+            `REQUEST_TOO_LARGE`: the body is larger than 64 KiB. Send a smaller request.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        422:
+          description: |-
+            `VALIDATION_FAILED`: a field is invalid. Each entry of `errors` names the `field` and its `code`:
+            `type` `REQUIRED` or `UNKNOWN_ALERT_TYPE`; `parameters.<name>` `UNKNOWN_PARAMETER` or `OUT_OF_RANGE`; `parameters` `NOTHING_TO_WATCH`; `channels` `NO_CHANNEL`; `channels.email_recipients` `TOO_MANY_RECIPIENTS`, `INVALID_RECIPIENT` or `NOT_A_MEMBER`; `cooldown_minutes` `OUT_OF_RANGE`.
+            `UNKNOWN_FIELD`: the body has a field this endpoint does not take (named in `field`). Remove it or fix its spelling.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `ALERTS_UNAVAILABLE`: Monitoring and alerts are not available on this deployment yet. Try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+    delete:
+      tags:
+        - Alerts
+      summary: Delete an alert rule
+      description: |-
+        Deletes the rule; its past alerts stay in the history. Deleting only stops notices, so it needs the `write` scope, not `delete`.
+
+        **Scope:** `write`.
+      operationId: deleteAlertRule
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 2603
+      parameters:
+        - name: alert_rule_id
+          in: path
+          required: true
+          description: "The rule's id, e.g. `alr_...`."
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKeyOptional"
+      responses:
+        204:
+          description: "Deleted."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+        400:
+          description: |-
+            `IDEMPOTENCY_KEY_REQUIRED`: the `Idempotency-Key` header is missing. Send a new unique value, such as a UUID, with every write.
+            `INVALID_IDEMPOTENCY_KEY`: the `Idempotency-Key` header is longer than 255 characters. Use a shorter value.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        402:
+          description: |-
+            `PRO_REQUIRED`: the organization has no active Pantech Pro (never had it, it lapsed, or a suspension pauses it). Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days: changes wait for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `write` scope. Use a key with that scope.
+            `ACCESS_DENIED`: the member who created the key lacks `alerts:Manage`. Use a key created by someone who has it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `ALERT_RULE_NOT_FOUND` or `NOT_FOUND`: no alert rule with this id exists in your organization.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        413:
+          description: |-
+            `REQUEST_TOO_LARGE`: the body is larger than 64 KiB. Send a smaller request.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `ALERTS_UNAVAILABLE`: Monitoring and alerts are not available on this deployment yet. Try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/alert-rules/{alert_rule_id}/test:
+    post:
+      tags:
+        - Alerts
+      summary: Send a test alert
+      description: |-
+        Sends a test alert through the rule's channels (email, inbox, and `alert.fired` with `test: true` to subscribed webhooks), with example facts and the fixed wording. The rule is not changed. At most one a minute per rule.
+
+        **Scope:** `write`.
+      operationId: testAlertRule
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 2604
+      parameters:
+        - name: alert_rule_id
+          in: path
+          required: true
+          description: "The rule's id, e.g. `alr_...`."
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        202:
+          description: "Queued; it is sent within seconds."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Alert"
+        400:
+          description: |-
+            `IDEMPOTENCY_KEY_REQUIRED`: the `Idempotency-Key` header is missing. Send a new unique value, such as a UUID, with every write.
+            `INVALID_IDEMPOTENCY_KEY`: the `Idempotency-Key` header is longer than 255 characters. Use a shorter value.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        402:
+          description: |-
+            `PRO_REQUIRED`: the organization has no active Pantech Pro (never had it, it lapsed, or a suspension pauses it). Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days: changes wait for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `write` scope. Use a key with that scope.
+            `ACCESS_DENIED`: the member who created the key lacks `alerts:Manage`. Use a key created by someone who has it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `ALERT_RULE_NOT_FOUND` or `NOT_FOUND`: no alert rule with this id exists in your organization.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        413:
+          description: |-
+            `REQUEST_TOO_LARGE`: the body is larger than 64 KiB. Send a smaller request.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/AlertTestTooSoon"
+        503:
+          description: |-
+            `ALERTS_UNAVAILABLE`: Monitoring and alerts are not available on this deployment yet. Try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/alerts:
+    get:
+      tags:
+        - Alerts
+      summary: List alerts
+      description: |-
+        The alerts your rules fired and the tests you sent, newest first, each with a plain-English `summary` and `suggested_action` (`summary_source` `ai` when Pantech's model wrote them from the alert's own facts, `template` for the fixed wording) and quick `links` to console pages.
+
+        **Scope:** `read`.
+      operationId: listAlerts
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 2605
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        200:
+          description: "One page."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertList"
+        400:
+          description: |-
+            `INVALID_PAGE`: `limit` is not an integer from 1 to 100.
+            `INVALID_CURSOR`: the cursor is not from this list. Start again without one.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        402:
+          description: |-
+            `PRO_REQUIRED`: the organization has never had Pantech Pro, or a suspension pauses it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days. Coverage, streaming and alerts go on, but this page waits for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
+            After Pro lapses (grace ended unpaid, or a cancelled Pro reached its period's end) this read keeps working for the time Pro covered.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `read` scope. Use a key with that scope.
+            `ACCESS_DENIED`: the member who created the key lacks `alerts:Read`. Use a key created by someone who has it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `ALERTS_UNAVAILABLE`: Monitoring and alerts are not available on this deployment yet. Try again later.
+            `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+  /public/v1/alerts/{alert_id}/acknowledge:
+    post:
+      tags:
+        - Alerts
+      summary: Acknowledge an alert
+      description: |-
+        Marks the alert seen. Acknowledging again keeps the first time and person.
+
+        **Scope:** `write`.
+      operationId: acknowledgeAlert
+      security:
+        - apiKey: []
+      x-scope: write
+      x-order: 2606
+      parameters:
+        - name: alert_id
+          in: path
+          required: true
+          description: "The alert's id, e.g. `alt_...`."
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        200:
+          description: "The alert."
+          headers:
+            RateLimit-Limit:
+              description: Requests allowed per window for this key.
+              schema:
+                type: integer
+            RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            RateLimit-Reset:
+              description: Seconds until the window resets.
+              schema:
+                type: integer
+            X-Request-Id:
+              description: "This request's id."
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Alert"
+        400:
+          description: |-
+            `IDEMPOTENCY_KEY_REQUIRED`: the `Idempotency-Key` header is missing. Send a new unique value, such as a UUID, with every write.
+            `INVALID_IDEMPOTENCY_KEY`: the `Idempotency-Key` header is longer than 255 characters. Use a shorter value.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        402:
+          description: |-
+            `PRO_REQUIRED`: the organization has no active Pantech Pro (never had it, it lapsed, or a suspension pauses it). Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days: changes wait for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `write` scope. Use a key with that scope.
+            `ACCESS_DENIED`: the member who created the key lacks `alerts:Manage`. Use a key created by someone who has it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `ALERT_NOT_FOUND` or `NOT_FOUND`: no alert with this id exists in your organization.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        413:
+          description: |-
+            `REQUEST_TOO_LARGE`: the body is larger than 64 KiB. Send a smaller request.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `ALERTS_UNAVAILABLE`: Monitoring and alerts are not available on this deployment yet. Try again later.
             `SERVICE_UNAVAILABLE`: request quota storage is unavailable. Wait a few seconds, then retry.
           content:
             "application/problem+json":
@@ -37400,7 +38908,7 @@ paths:
         409:
           description: |-
             `TUNNEL_DOMAIN_NOT_VERIFIED`: a record was not found yet; `errors` names `cname` and/or `txt`.
-            `TUNNEL_DOMAIN_TAKEN`: the host name is verified on another tunnel, so this domain cannot serve it. Remove this domain, or remove the name from the other tunnel first.
+            `TUNNEL_DOMAIN_TAKEN`: the host name was verified on another tunnel first. Remove it there, then check this domain again.
           content:
             "application/problem+json":
               schema:
@@ -37821,6 +39329,19 @@ components:
         type: string
         maxLength: 255
   responses:
+    AlertTestTooSoon:
+      description: |-
+        `ALERT_TEST_TOO_SOON`: this rule sent a test less than a minute ago. Wait for `Retry-After` seconds (60).
+        `RATE_LIMITED`: too many requests for this key. Wait for `Retry-After` seconds.
+      headers:
+        Retry-After:
+          description: Seconds to wait before testing this rule again.
+          schema:
+            type: integer
+      content:
+        "application/problem+json":
+          schema:
+            $ref: "#/components/schemas/Problem"
     Unauthenticated:
       description: |-
         `UNAUTHENTICATED`: the request has no API key, or the key is mistyped, revoked or expired, or its creator has left the organization. Send `Authorization: Bearer PAN_…` with a valid key; create one in the console under Organization › API keys.
@@ -37844,6 +39365,7 @@ components:
         `INSUFFICIENT_SCOPE`: the API key lacks the scope this endpoint needs (`read` for GET, `write` for changes; an AI app's key also needs `delete` for a destructive call). Use a key with that scope, or reconnect the AI app with "Manage and delete" access.
         `FORBIDDEN`: the member who created the key may not do this in the organization. Use a key created by an owner or admin.
         `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server (`Pantech-Client: mcp/…`). An owner can turn it on in the console under Organization › AI apps.
+        `ORGANIZATION_SUSPENDED`: Pantech Dynamics has suspended the key's organization. Every request with any of its keys gets this until the suspension is lifted, reads included; only `DELETE /me` keeps working. An owner or admin can see why and appeal from the console. Do not retry.
       content:
         "application/problem+json":
           schema:
@@ -41887,6 +43409,275 @@ components:
         enabled:
           type: boolean
           description: "Whether the add-on should be enabled or disabled."
+    KubernetesCostStatus:
+      type: object
+      required: [state, enabled, usage_available, last_sample_at]
+      properties:
+        state:
+          type: string
+          enum: [collecting, waiting, "off", paused, excluded, not_running, unreachable, usage_unavailable]
+          description: "How collection is going; see `GET …/cost-insights`."
+        enabled:
+          type: boolean
+          description: "Your setting: true until you turn it off."
+        usage_available:
+          type: boolean
+          description: "Usage is measured, not only requests (the metrics-server add-on answers)."
+        last_sample_at:
+          type: [string, "null"]
+          format: date-time
+          description: "When the cluster was last measured; null when never."
+    KubernetesClusterCosts:
+      type: object
+      required: [cluster_id, currency, from, to, group_by, status, priced, total_minor, allocated_minor, idle_minor, shared_minor, items, daily, forecast, coverage]
+      properties:
+        cluster_id:
+          type: string
+          description: "The cluster's id."
+        currency:
+          type: [string, "null"]
+          description: "`NGN` or `USD`: what this account pays in. Null when no node could be priced."
+        from:
+          type: string
+          format: date
+          description: "The first day."
+        to:
+          type: string
+          format: date
+          description: "The day after the last."
+        group_by:
+          type: string
+          enum: [namespace, workload]
+          description: "What `items` are."
+        status:
+          $ref: "#/components/schemas/KubernetesCostStatus"
+        priced:
+          type: boolean
+          description: "False when the nodes cannot be priced right now: every amount is then null."
+        total_minor:
+          type: [integer, "null"]
+          description: "What the cluster's nodes cost over the window, in minor units, before VAT."
+        allocated_minor:
+          type: [integer, "null"]
+          description: "The part your workloads were allocated: the sum of `items`."
+        idle_minor:
+          type: [integer, "null"]
+          description: "Worker capacity no workload held."
+        shared_minor:
+          type: [integer, "null"]
+          description: "What runs the cluster: system namespaces, capacity the nodes keep back for Kubernetes, and the control node."
+        items:
+          type: array
+          description: "Per namespace or workload, costliest first. System namespaces are in `shared_minor`, not here."
+          items:
+            $ref: "#/components/schemas/KubernetesCostItem"
+        daily:
+          type: array
+          description: "Per day measured, oldest first."
+          items:
+            $ref: "#/components/schemas/KubernetesCostDay"
+        forecast:
+          type: [object, "null"]
+          description: "This month's projection; null before a first complete day, or when unpriced."
+          required: [month, month_to_date_minor, projected_month_minor, basis_days]
+          properties:
+            month:
+              type: string
+              description: "`YYYY-MM`."
+            month_to_date_minor:
+              type: integer
+              description: "What the month has cost so far."
+            projected_month_minor:
+              type: integer
+              description: "The month so far plus the daily mean for each day left."
+            basis_days:
+              type: integer
+              description: "How many complete days the daily mean is of (at most 7)."
+        coverage:
+          type: object
+          required: [observed_node_hours]
+          properties:
+            observed_node_hours:
+              type: number
+              description: "Node-hours measured in the window."
+    KubernetesCostItem:
+      type: object
+      required: [namespace, workload, kind, cost_minor, cpu_cost_minor, memory_cost_minor, cpu_request_core_hours, cpu_used_core_hours, memory_request_gib_hours, memory_used_gib_hours, restarts, oom_kills]
+      properties:
+        namespace:
+          type: [string, "null"]
+          description: "The namespace; null when its name is no longer known."
+        workload:
+          type: [string, "null"]
+          description: "The workload's name when grouped by workload, else null. Pods nothing owns are counted together per namespace as `(pods)` (kind `Pod`), Jobs no CronJob made as `(jobs)` (kind `Job`), and a namespace's workloads past the 2,000 a cluster keeps apart as `(other)` (kind `Other`)."
+        kind:
+          type: [string, "null"]
+          enum: [Deployment, StatefulSet, DaemonSet, Job, CronJob, ReplicaSet, Pod, Other, null]
+          description: "The workload's kind when grouped by workload, else null."
+        cost_minor:
+          type: [integer, "null"]
+          description: "Its cost in minor units: `cpu_cost_minor + memory_cost_minor`."
+        cpu_cost_minor:
+          type: [integer, "null"]
+          description: "Of it, CPU."
+        memory_cost_minor:
+          type: [integer, "null"]
+          description: "Of it, memory."
+        cpu_request_core_hours:
+          type: number
+          description: "CPU requested, in core-hours."
+        cpu_used_core_hours:
+          type: number
+          description: "CPU used, in core-hours."
+        memory_request_gib_hours:
+          type: number
+          description: "Memory requested, in GiB-hours."
+        memory_used_gib_hours:
+          type: number
+          description: "Memory used (working set), in GiB-hours."
+        restarts:
+          type: integer
+          description: "The most container restarts seen at once on a day."
+        oom_kills:
+          type: integer
+          description: "The most containers seen at once on a day whose last stop was for running out of memory."
+    KubernetesCostDay:
+      type: object
+      required: [date, total_minor, allocated_minor, idle_minor, shared_minor]
+      properties:
+        date:
+          type: string
+          format: date
+          description: "The day (UTC)."
+        total_minor:
+          type: [integer, "null"]
+          description: "The day's cost: `allocated_minor + idle_minor + shared_minor`."
+        allocated_minor:
+          type: [integer, "null"]
+          description: "Allocated to workloads."
+        idle_minor:
+          type: [integer, "null"]
+          description: "Idle worker capacity."
+        shared_minor:
+          type: [integer, "null"]
+          description: "Shared."
+    KubernetesClusterCostRecommendations:
+      type: object
+      required: [cluster_id, status, currency, workloads, node_pools]
+      properties:
+        cluster_id:
+          type: string
+          description: "The cluster's id."
+        status:
+          $ref: "#/components/schemas/KubernetesCostStatus"
+        currency:
+          type: [string, "null"]
+          description: "The currency of `monthly_saving_minor`; null when unpriced."
+        workloads:
+          type: array
+          description: "Container request recommendations, the largest saving first."
+          items:
+            $ref: "#/components/schemas/KubernetesWorkloadCostRecommendation"
+        node_pools:
+          type: array
+          description: "Advice per node pool; the cluster's own workers are the pool with a null `pool_id`."
+          items:
+            $ref: "#/components/schemas/KubernetesNodePoolCostAdvice"
+    KubernetesWorkloadCostRecommendation:
+      type: object
+      required: [namespace, workload, kind, container, resource, unit, current_request, recommended_request, limit, change_percent, action, reason, monthly_saving_minor]
+      properties:
+        namespace:
+          type: [string, "null"]
+          description: "The namespace; null when its name is no longer known."
+        workload:
+          type: [string, "null"]
+          description: "The workload."
+        kind:
+          type: [string, "null"]
+          description: "The workload's kind."
+        container:
+          type: [string, "null"]
+          description: "The container."
+        resource:
+          type: string
+          enum: [cpu, memory]
+          description: "Which request."
+        unit:
+          type: string
+          enum: [cores, bytes]
+          description: "The unit of the requests and the limit."
+        current_request:
+          type: number
+          description: "What it requests now."
+        recommended_request:
+          type: [number, "null"]
+          description: "What it could request; null when there is no recommendation."
+        limit:
+          type: number
+          description: "Its limit; 0 when it has none."
+        change_percent:
+          type: [number, "null"]
+          description: "The change from the current request, in percent."
+        action:
+          type: string
+          enum: [increase, decrease, keep]
+          description: "What to do."
+        reason:
+          type: string
+          description: "Why, in one sentence."
+        monthly_saving_minor:
+          type: [integer, "null"]
+          description: "What a decrease saves a month across its replicas at this cluster's node prices; null for an increase or when unpriced."
+    KubernetesNodePoolCostAdvice:
+      type: object
+      required: [pool_id, name, workers, verdict, reason, cpu_allocated_percent, memory_allocated_percent, suggested_workers]
+      properties:
+        pool_id:
+          type: [string, "null"]
+          description: "The node pool's id; null for the cluster's own workers."
+        name:
+          type: string
+          description: "The pool's name; `default` for the cluster's own workers."
+        workers:
+          type: integer
+          description: "Its workers now."
+        verdict:
+          type: string
+          enum: [right_size, too_small, too_big, not_enough_data]
+          description: "The advice."
+        reason:
+          type: string
+          description: "Why, in one sentence."
+        cpu_allocated_percent:
+          type: [number, "null"]
+          description: "The share of its workers' allocatable CPU its workloads held over the last week."
+        memory_allocated_percent:
+          type: [number, "null"]
+          description: "The same for memory."
+        suggested_workers:
+          type: [integer, "null"]
+          description: "The workers to run instead; null when none is suggested."
+    KubernetesClusterCostInsights:
+      type: object
+      required: [cluster_id, enabled, status]
+      properties:
+        cluster_id:
+          type: string
+          description: "The cluster's id."
+        enabled:
+          type: boolean
+          description: "Whether its costs are collected (your setting)."
+        status:
+          $ref: "#/components/schemas/KubernetesCostStatus"
+    SetKubernetesCostInsightsRequest:
+      type: object
+      required:
+        - enabled
+      properties:
+        enabled:
+          type: boolean
+          description: "True to collect the cluster's costs, false to stop and remove its cost add-on."
     ConfigureKubernetesEndpointAccessRequest:
       type: object
       required:
@@ -41956,7 +43747,7 @@ components:
             - load_balancer
         instance_id:
           type: string
-          description: "For `static_nat` only: an instance in `network_id` without a public IP. Leave it out to reserve the address now and attach it later (`POST /public/v1/public-ips/{public_ip_id}/attach`). Leave out for `port_forwarding` and `load_balancer`."
+          description: "For `static_nat` only: an instance in `network_id`. It can hold up to 11 `static_nat` addresses; from the second on, each maps to a further private address (`guest_ip`) that you add inside the instance's operating system. Leave it out to reserve the address now and attach it later (`POST /public/v1/public-ips/{public_ip_id}/attach`). Leave out for `port_forwarding` and `load_balancer`."
           examples: ["vm_06gk3x9tq7m2v8r4y1c5d0zp8w"]
     CreateSSHKeyRequest:
       type: object
@@ -42467,6 +44258,15 @@ components:
         pool_size:
           type: integer
           description: "Server connections the pooler keeps per database and login."
+        fallback_port:
+          type: [integer, "null"]
+          description: "For a MySQL or MariaDB database reached by its host name from the internet: its own port, from 3307 to 3999, for clients that cannot send the host name over TLS (older drivers built on libmysqlclient before 8.1, or a connection without TLS). null otherwise."
+          examples: [3307]
+        availability:
+          type: [string, "null"]
+          enum: [switching_over, failing_over, null]
+          description: "null normally. `switching_over` while a blue-green switchover of the database is running, `failing_over` while a failover is: from its start until it finishes or is rolled back (at most about ten minutes for a switchover), connections may be refused and writes are not accepted. `observed_state` stays `running` meanwhile."
+          examples: [switching_over]
         pooled_port:
           type: [integer, "null"]
           description: "The pooler's port (`6432` PostgreSQL, `6033` MySQL and MariaDB) while it runs, at the database's own hostname; null while it does not."
@@ -42577,7 +44377,7 @@ components:
           examples: ["18"]
         port:
           type: integer
-          description: "The TCP port to connect to: 5432 for PostgreSQL, 3306 for MySQL and MariaDB."
+          description: "The TCP port to connect to: 5432 for PostgreSQL, 3306 for MySQL and MariaDB, 6379 for Valkey (TLS only), or `custom_port` when set. A MySQL or MariaDB database reached by its host name from the internet keeps 3306 when the client connects with TLS (ssl-mode=REQUIRED or stricter) and sends the host name, as current MySQL and MariaDB clients and drivers do; `fallback_port` is for clients that cannot. A Valkey database whose host name reaches it from the internet has a port of its own instead, from 3306 to 3999. Always connect on the port shown here."
           examples: [5432]
         plan_id:
           type: string
@@ -42683,7 +44483,7 @@ components:
             - tcp
         port:
           type: integer
-          description: "The engine's port: 5432 or 3306."
+          description: "The engine's port: 5432, 3306 or 6379."
           examples: [5432]
     DatabaseEffectiveAccessRule:
       type: object
@@ -42704,7 +44504,7 @@ components:
             - tcp
         port:
           type: integer
-          description: "The engine's port: 5432 or 3306."
+          description: "The engine's port: 5432, 3306 or 6379."
           examples: [5432]
         source:
           type: string
@@ -42819,7 +44619,7 @@ components:
           examples: [true]
         versions:
           type: array
-          description: "Version lines offered for new databases, long-term-support lines only. Empty when none is offered right now."
+          description: "Version lines offered for new databases: long-term-support lines for the SQL engines, the newest stable line for Valkey. Empty when none is offered right now."
           items:
             type: object
             required:
@@ -45287,7 +47087,7 @@ components:
                 type: string
               product:
                 type: string
-                description: "`compute`, `block_storage`, `networking`, `dns`, `object_storage`, `databases`, `functions` or `container_registry`."
+                description: "`compute`, `block_storage`, `networking`, `dns`, `object_storage`, `databases`, `functions`, `container_registry` or `pro` (Pantech Pro, a month per organization; listed only while Pro is switched on for customers)."
               name:
                 type: string
               kind:
@@ -46036,6 +47836,76 @@ components:
             - string
             - "null"
           description: "Pass as `cursor` for the next page; null on the last."
+    AuditLogEntry:
+      type: object
+      required: [id, kind, occurred_at, summary, actor, action, target, outcome, result, status, error_code, ip, user_agent, location, request_id, sign_in, account_security, detail]
+      properties:
+        id: {type: string, description: Opaque; unique within the log.}
+        kind: {type: string, enum: [action, sign_in, account_security], description: "action: a change made through the console or the API; sign_in: a member's sign-in attempt; account_security: a member's own security change (password, two-factor, passkeys, recovery codes, email, sessions signed out)."}
+        occurred_at: {type: string, format: date-time}
+        summary: {type: string, examples: ["Created SSH key deploy-key", "Signed in with password from Lagos, Nigeria"]}
+        actor:
+          type: object
+          required: [kind, user_id, name, email, api_key_id, api_key_name]
+          properties:
+            kind: {type: string, enum: [member, api_key]}
+            user_id: {type: [string, "null"]}
+            name: {type: [string, "null"]}
+            email: {type: [string, "null"]}
+            api_key_id: {type: [string, "null"]}
+            api_key_name: {type: [string, "null"]}
+        action: {type: string, description: "A dotted action name (`ssh-keys.create`, `instances.stop`), `sign_in.succeeded` / `sign_in.failed`, or an `account_security.` action: `password_changed`, `password_reset`, `mfa_added`, `mfa_removed`, `passkey_added`, `passkey_removed`, `mfa_reset_by_email`, `recovery_codes_regenerated`, `email_changed`, `sessions_revoked`."}
+        target:
+          type: [object, "null"]
+          properties:
+            type: {type: string, description: "The id prefix of what was acted on (`sshk`, `vm`)."}
+            id: {type: [string, "null"]}
+            name: {type: [string, "null"]}
+        outcome: {type: string, enum: [allowed, refused]}
+        result: {type: string, enum: [succeeded, failed, denied, success, failure]}
+        status: {type: [integer, "null"]}
+        error_code: {type: [string, "null"]}
+        ip: {type: [string, "null"]}
+        user_agent: {type: [string, "null"]}
+        location:
+          type: [object, "null"]
+          description: Approximate, from a local location database; the address is never sent elsewhere.
+          properties:
+            city: {type: [string, "null"]}
+            country_code: {type: [string, "null"]}
+            country_name: {type: [string, "null"]}
+            network: {type: [string, "null"]}
+        request_id: {type: [string, "null"]}
+        sign_in:
+          type: [object, "null"]
+          properties:
+            method: {type: [string, "null"]}
+            second_factor: {type: [string, "null"]}
+            failure_reason: {type: [string, "null"]}
+            browser: {type: [string, "null"]}
+            os: {type: [string, "null"]}
+            new_country: {type: boolean}
+            new_device: {type: boolean}
+            impossible_travel: {type: boolean}
+        account_security:
+          type: [object, "null"]
+          description: "Set on an account_security row: never a code, an address or anything the member typed."
+          properties:
+            factor_type: {type: [string, "null"], enum: [totp, webauthn, null]}
+            mfa_enabled: {type: [boolean, "null"], description: "For a removal: whether two-factor stays on."}
+            sessions_revoked: {type: boolean, description: "Whether the change signed the member out of every session."}
+            browser: {type: [string, "null"]}
+            os: {type: [string, "null"]}
+        detail:
+          type: [object, "null"]
+          additionalProperties: true
+          description: "Extra JSON kept by older audit sources (a before and after state), or null. A value that is not an object is under `value`."
+    AuditLogList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data: {type: array, items: {$ref: "#/components/schemas/AuditLogEntry"}}
+        next_cursor: {type: [string, "null"], description: "Null on the last page."}
     Problem:
       type: object
       description: "Every error is an RFC 9457 problem document (`application/problem+json`)."
@@ -46066,6 +47936,26 @@ components:
         request_id:
           type: string
           description: "This request's id (also in the `X-Request-Id` response header). Quote it to support."
+        retry_after:
+          type: string
+          format: date-time
+          description: "Present on `TOP_UP_LIMIT_REACHED` and `TOP_UP_COOLDOWN`: when a card top-up may be tried again (RFC 3339, UTC)."
+        grace_until:
+          type: [string, "null"]
+          format: date-time
+          description: "Present on `PRO_RENEWAL_REQUIRED`: when Pantech Pro lapses unless renewed."
+        amount_needed_minor:
+          type: [integer, "null"]
+          description: "Present on `PRO_RENEWAL_REQUIRED` (null when the caller may not read Pro): how much more credit the month needs, in minor units of `currency`."
+        total_minor:
+          type: [integer, "null"]
+          description: "Present on `PRO_RENEWAL_REQUIRED` (null when the caller may not read Pro): the month's total with VAT, in minor units."
+        credit_balance_minor:
+          type: [integer, "null"]
+          description: "Present on `PRO_RENEWAL_REQUIRED` (null when the caller may not read Pro): the organization's credit, in minor units."
+        currency:
+          type: [string, "null"]
+          description: "Present on `PRO_RENEWAL_REQUIRED`: `NGN` or `USD` (null when the caller may not read Pro)."
         errors:
           type: array
           description: "Present on `VALIDATION_FAILED`: one entry per invalid field."
@@ -46085,6 +47975,45 @@ components:
               message:
                 type: string
                 description: What the field must be.
+    AddInstancePublicIPsRequest:
+      type: object
+      description: "Send `count`, `public_ip_ids` or both: at most 11 addresses in all."
+      properties:
+        count:
+          type: integer
+          description: "How many new static NAT public IPs to reserve and attach."
+          minimum: 0
+          maximum: 11
+          default: 0
+        public_ip_ids:
+          type: array
+          description: "Public IPs you already hold, in the instance's private network, to attach."
+          maxItems: 11
+          items:
+            type: string
+            example: "pip_06gk3x9tq7m2v8r4y1c5d0zp8w"
+    DetachInstancePublicIPsRequest:
+      type: object
+      required:
+        - public_ip_ids
+      properties:
+        public_ip_ids:
+          type: array
+          description: "The public IPs to detach from this instance."
+          maxItems: 11
+          items:
+            type: string
+            example: "pip_06gk3x9tq7m2v8r4y1c5d0zp8w"
+    PublicIPChangeList:
+      type: object
+      description: "One entry per public IP. `operation_id` is empty for one that needed no change."
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Accepted"
     AttachPublicIPRequest:
       type: object
       required:
@@ -46126,6 +48055,14 @@ components:
             - string
             - "null"
           description: "The public IPv4 address; null until allocated."
+        guest_ip:
+          type:
+            - string
+            - "null"
+          description: "Private IPv4 on the VM's NIC that this static_nat address maps to; null when detached or not yet applied."
+        is_secondary_ip:
+          type: boolean
+          description: "True when guest_ip is a secondary NIC IP that must also be configured inside the guest OS."
         instance_id:
           type:
             - string
@@ -47647,6 +49584,141 @@ components:
                 - string
                 - "null"
               description: "The signing secret (`whsec_…`). Shown only in this response; null when a create is replayed."
+    AlertParameters:
+      type: object
+      description: "A rule's parameters. Each type takes only its own (see the type catalogue); a parameter another type takes is refused with `UNKNOWN_PARAMETER`."
+      properties:
+        count: {type: integer, format: int64, description: "vm_burst (2 to 1000), delete_burst (2 to 1000), failed_sign_ins (2 to 1000)."}
+        window_minutes: {type: integer, format: int64, description: "vm_burst, delete_burst, failed_sign_ins: 1 to 1440."}
+        multiplier_percent: {type: integer, format: int64, description: "spend_spike: 0 (off) or 110 to 10000; high_egress: 150 to 100000."}
+        daily_budget_minor: {type: integer, format: int64, description: "spend_spike: minor units; 0 means none."}
+        monthly_budget_minor: {type: integer, format: int64, description: "spend_spike: minor units; 0 means none."}
+        lookback_days: {type: integer, format: int64, description: "api_key_new_location: 1 to 90."}
+        floor_mb: {type: integer, format: int64, description: "high_egress: 1 to 10000000."}
+    AlertChannels:
+      type: object
+      additionalProperties: false
+      properties:
+        email: {type: boolean, description: "Email the recipients (members with a verified address only)."}
+        email_recipients:
+          type: array
+          maxItems: 20
+          items: {type: string, description: "usr_… of an active member."}
+          description: "Empty (the default) means the active owners and admins. Also who gets the inbox notice."
+        inbox: {type: boolean, description: "An in-app notice for the same people."}
+        webhook: {type: boolean, description: "Send `alert.fired` to the organization's webhooks that subscribe to it."}
+    AlertParamSpec:
+      type: object
+      required: [name, description, default, min, max]
+      properties:
+        name: {type: string}
+        description: {type: string}
+        default: {type: integer, format: int64}
+        min: {type: integer, format: int64}
+        max: {type: integer, format: int64}
+    AlertTypeSpec:
+      type: object
+      required: [type, title, description, cadence, severity, parameters]
+      properties:
+        type: {type: string}
+        title: {type: string}
+        description: {type: string}
+        cadence: {type: string, enum: [minute, hour]}
+        severity: {type: string, enum: [info, warning, critical]}
+        parameters: {type: array, items: {$ref: "#/components/schemas/AlertParamSpec"}}
+    AlertRule:
+      type: object
+      required: [id, type, title, enabled, parameters, channels, cooldown_minutes, firing, last_fired_at, last_evaluated_at, created_by_user_id, version, created_at, updated_at]
+      properties:
+        id: {type: string, description: "alr_…"}
+        type: {type: string, enum: [vm_burst, delete_burst, spend_spike, sign_in_new_country, failed_sign_ins, api_key_new_location, team_change, risky_network, high_egress]}
+        title: {type: string}
+        enabled: {type: boolean}
+        parameters: {type: object, additionalProperties: {type: integer, format: int64}, description: "Every parameter of the type, defaults filled in (see AlertParameters)."}
+        channels: {$ref: "#/components/schemas/AlertChannels"}
+        cooldown_minutes: {type: integer}
+        firing: {type: boolean, description: "Whether the condition held at the last check."}
+        last_fired_at: {type: [string, "null"], format: date-time}
+        last_evaluated_at: {type: [string, "null"], format: date-time}
+        created_by_user_id: {type: string}
+        version: {type: integer}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    DatabaseAlertRulesPointer:
+      type: object
+      required: [managed_on, path, description]
+      description: "Database alert rules (docs/adr/0231) stay on each database and are listed there; this says where."
+      properties:
+        managed_on: {type: string, enum: [database]}
+        path: {type: string}
+        description: {type: string}
+    CreateAlertRuleRequest:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type: {type: string}
+        enabled: {type: boolean, default: true}
+        parameters: {$ref: "#/components/schemas/AlertParameters"}
+        channels: {$ref: "#/components/schemas/AlertChannels"}
+        cooldown_minutes: {type: integer, minimum: 5, maximum: 10080, default: 60}
+    UpdateAlertRuleRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled: {type: boolean}
+        parameters: {$ref: "#/components/schemas/AlertParameters"}
+        channels: {$ref: "#/components/schemas/AlertChannels"}
+        cooldown_minutes: {type: integer, minimum: 5, maximum: 10080}
+    AlertLink:
+      type: object
+      required: [rel, label, path]
+      properties:
+        rel: {type: string, description: "activity, api_key, resource, sign_ins, team or billing."}
+        label: {type: string}
+        path: {type: string, description: "A console path, relative to the console's address."}
+    AlertFact:
+      type: object
+      required: [key, label, value]
+      properties:
+        key: {type: string}
+        label: {type: string}
+        value: {type: string}
+    Alert:
+      type: object
+      required: [id, rule_id, type, severity, test, title, summary, suggested_action, summary_source, facts, links, channels, occurred_at, delivered_at, delivery_outcome, acknowledged_at, acknowledged_by_user_id]
+      properties:
+        id: {type: string, description: "alt_…"}
+        rule_id: {type: string}
+        type: {type: string}
+        severity: {type: string, enum: [info, warning, critical]}
+        test: {type: boolean}
+        title: {type: string}
+        summary: {type: string, description: "Plain English, at most 600 characters."}
+        suggested_action: {type: string}
+        summary_source: {type: string, enum: [ai, template]}
+        facts: {type: array, items: {$ref: "#/components/schemas/AlertFact"}}
+        links: {type: array, items: {$ref: "#/components/schemas/AlertLink"}}
+        channels: {$ref: "#/components/schemas/AlertChannels"}
+        occurred_at: {type: string, format: date-time}
+        delivered_at: {type: [string, "null"], format: date-time}
+        delivery_outcome: {type: string, description: "pending, sent, no_recipients or retrying."}
+        acknowledged_at: {type: [string, "null"], format: date-time}
+        acknowledged_by_user_id: {type: [string, "null"]}
+    AlertRuleList:
+      type: object
+      required: [data, next_cursor, alert_types, database_alert_rules]
+      properties:
+        data: {type: array, items: {$ref: "#/components/schemas/AlertRule"}}
+        next_cursor: {type: [string, "null"], description: "Always null: the list is one page (at most one rule per type)."}
+        alert_types: {type: array, description: "The catalogue of alert types with their parameters and ranges, as the console shows it.", items: {$ref: "#/components/schemas/AlertTypeSpec"}}
+        database_alert_rules: {$ref: "#/components/schemas/DatabaseAlertRulesPointer"}
+    AlertList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data: {type: array, items: {$ref: "#/components/schemas/Alert"}}
+        next_cursor: {type: [string, "null"]}
     WebhookList:
       type: object
       required:
@@ -51689,10 +53761,13 @@ components:
           description: What the action is on; empty for an account-wide action such as `billing:BuyCredit`.
         read:
           type: boolean
-          description: The action only reads. A `read` key may call it, and the `read` member baseline grants it (except `iam:Read` and the managers-only actions).
+          description: The action only reads. A `read` key may call it, and the `read` member baseline grants it (except `iam:Read`, the managers-only and the named-only actions).
         managers_only:
           type: boolean
           description: Only owners and admins may hold the action (`members:ReadSignIns`). A policy can deny it to an admin but never grant it to a member.
+        named_only:
+          type: boolean
+          description: "An allow grants the action only by naming it exactly (`audit_logs:Read`, `audit_logs:ManageStreaming`): no wildcard such as `*` or `*:Read` and not the `read` member baseline, and an API key only when the key's own policy names it. A deny still matches it by wildcard. Explain this in a policy picker."
         destructive:
           type: boolean
           description: The action erases data or cannot be undone (every delete, and actions such as `instances:Rebuild`, `certificates:Export` or `tunnels:RevokeCredential`). An AI app's key also needs the `delete` scope for it, and `pol_pantech_deny_delete` denies it.

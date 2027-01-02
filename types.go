@@ -1,6 +1,9 @@
 package pantech
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Accepted is the API's accepted object.
 // Returned with `202 Accepted` by every asynchronous write.
@@ -4832,6 +4835,12 @@ type IAMAction struct {
 	// scope for it (403 INSUFFICIENT_SCOPE otherwise), and the managed policy
 	// `pol_pantech_deny_delete` denies it.
 	Destructive bool `json:"destructive"`
+	// An allow grants the action only by naming it exactly, such as
+	// `audit_logs:Read` and `audit_logs:ManageStreaming`: no wildcard such
+	// as `*` or `*:Read`, not the `read` member baseline, and an API key only
+	// when the key's own policy names it. A deny still matches it by
+	// wildcard.
+	NamedOnly bool `json:"named_only,omitempty"`
 }
 
 // IAMSettings is the API's access setting object.
@@ -7402,4 +7411,505 @@ type RateCardPlanPrice struct {
 	Server                     PricingAmount `json:"server"`
 	ServerWithoutPublicAddress PricingAmount `json:"server_without_public_address"`
 	KubernetesNode             PricingAmount `json:"kubernetes_node"`
+}
+
+// Monitoring and alerts (Pantech Pro).
+
+// Alert rule types (AlertRule.Type, CreateAlertRuleRequest.Type). Each is one
+// rule per organization; its parameters and their defaults are in the
+// comments.
+const (
+	// `count` [5] servers created within `window_minutes` [10]. Checked every
+	// minute.
+	AlertTypeVMBurst = "vm_burst"
+	// `count` [3] servers, databases or volumes deleted within
+	// `window_minutes` [10]. Every minute.
+	AlertTypeDeleteBurst = "delete_burst"
+	// Today's spend at `multiplier_percent` [200] of the 14-day daily average
+	// (0 turns the comparison off), or over `daily_budget_minor` /
+	// `monthly_budget_minor` [0, none] in the account's currency's minor
+	// units. Hourly.
+	AlertTypeSpendSpike = "spend_spike"
+	// A member signed in from a country they had not signed in from before.
+	// Every minute.
+	AlertTypeSignInNewCountry = "sign_in_new_country"
+	// `count` [5] failed sign-ins of one member within `window_minutes` [15].
+	// Every minute.
+	AlertTypeFailedSignIns = "failed_sign_ins"
+	// An API key used from an IP address it has not used in `lookback_days`
+	// [30]. Every minute.
+	AlertTypeAPIKeyNewLocation = "api_key_new_location"
+	// A member added or removed, or raised to admin or owner. Every minute.
+	AlertTypeTeamChange = "team_change"
+	// A security group or subnet firewall rule opens TCP 22 (SSH) or 3389
+	// (RDP) to 0.0.0.0/0 or ::/0. Every minute.
+	AlertTypeRiskyNetwork = "risky_network"
+	// A server's last hour of outbound traffic at `multiplier_percent` [500]
+	// of its 7-day hourly average and at least `floor_mb` [1024] MB. Hourly.
+	AlertTypeHighEgress = "high_egress"
+)
+
+// Alert rule parameters (the keys of AlertRule.Parameters and of
+// CreateAlertRuleRequest.Parameters). Each type takes only its own; another
+// type's is refused with UNKNOWN_PARAMETER.
+const (
+	AlertParamCount              = "count"
+	AlertParamWindowMinutes      = "window_minutes"
+	AlertParamMultiplierPercent  = "multiplier_percent"
+	AlertParamDailyBudgetMinor   = "daily_budget_minor"
+	AlertParamMonthlyBudgetMinor = "monthly_budget_minor"
+	AlertParamLookbackDays       = "lookback_days"
+	AlertParamFloorMB            = "floor_mb"
+)
+
+// Alert severities (Alert.Severity).
+const (
+	AlertSeverityInfo     = "info"
+	AlertSeverityWarning  = "warning"
+	AlertSeverityCritical = "critical"
+)
+
+// AlertChannels is where a rule's alerts go. On a change it replaces the
+// rule's channels as a whole: a false or empty field is sent as such.
+type AlertChannels struct {
+	// Email the recipients (members with a verified address only).
+	Email bool `json:"email"`
+	// usr_… of active members, at most 20. Empty (the default) means the
+	// active owners and admins. Also who gets the inbox notice.
+	EmailRecipients []string `json:"email_recipients,omitempty"`
+	// An in-app notice for the same people.
+	Inbox bool `json:"inbox"`
+	// Send `alert.fired` to the organization's webhooks that subscribe to it.
+	Webhook bool `json:"webhook"`
+}
+
+// AlertRule is an alert rule.
+type AlertRule struct {
+	// alr_…
+	ID string `json:"id"`
+	// One of the AlertType constants.
+	Type    string `json:"type"`
+	Title   string `json:"title"`
+	Enabled bool   `json:"enabled"`
+	// Every parameter of the type, defaults filled in (see the AlertParam
+	// constants).
+	Parameters map[string]int64 `json:"parameters"`
+	Channels   AlertChannels    `json:"channels"`
+	// The rule fires at most once per cooldown, 5 to 10080 minutes.
+	CooldownMinutes int `json:"cooldown_minutes"`
+	// Whether the condition held at the last check.
+	Firing          bool       `json:"firing"`
+	LastFiredAt     *time.Time `json:"last_fired_at"`
+	LastEvaluatedAt *time.Time `json:"last_evaluated_at"`
+	CreatedByUserID string     `json:"created_by_user_id"`
+	Version         int        `json:"version"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+// AlertRuleList is the organization's alert rules, the catalogue of alert
+// types, and where the database alert rules are.
+type AlertRuleList struct {
+	Data []AlertRule `json:"data"`
+	// Always nil: there is at most one rule per type.
+	NextCursor *string `json:"next_cursor"`
+	// The catalogue of alert types with their parameters and ranges, as the
+	// console shows it.
+	AlertTypes         []AlertTypeSpec           `json:"alert_types"`
+	DatabaseAlertRules DatabaseAlertRulesPointer `json:"database_alert_rules"`
+}
+
+// AlertTypeSpec describes an alert type: what it watches, how often it is
+// checked and its parameters.
+type AlertTypeSpec struct {
+	// One of the AlertType constants.
+	Type        string `json:"type"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	// `minute` or `hour`: how often the rule is checked.
+	Cadence string `json:"cadence"`
+	// One of the AlertSeverity constants.
+	Severity   string           `json:"severity"`
+	Parameters []AlertParamSpec `json:"parameters"`
+}
+
+// AlertParamSpec describes one parameter of an alert type.
+type AlertParamSpec struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Default     int64  `json:"default"`
+	Min         int64  `json:"min"`
+	Max         int64  `json:"max"`
+}
+
+// DatabaseAlertRulesPointer says where the database alert rules are: they
+// stay on each database and are listed there.
+type DatabaseAlertRulesPointer struct {
+	// `database`.
+	ManagedOn   string `json:"managed_on"`
+	Path        string `json:"path"`
+	Description string `json:"description"`
+}
+
+// CreateAlertRuleRequest is the body of creating an alert rule. Nil fields
+// take their defaults: enabled, email and inbox to the owners and admins, a
+// 60-minute cooldown, and each parameter's default.
+type CreateAlertRuleRequest struct {
+	// One of the AlertType constants.
+	Type    string `json:"type"`
+	Enabled *bool  `json:"enabled,omitempty"`
+	// The type's parameters to set (see the AlertParam constants); the
+	// others keep their defaults.
+	Parameters map[string]int64 `json:"parameters,omitempty"`
+	Channels   *AlertChannels   `json:"channels,omitempty"`
+	// 5 to 10080; 60 when left out.
+	CooldownMinutes *int `json:"cooldown_minutes,omitempty"`
+}
+
+// UpdateAlertRuleRequest is the body of changing an alert rule. Nil fields
+// keep their value; Parameters is merged onto the rule's; Channels replaces
+// the rule's channels as a whole.
+type UpdateAlertRuleRequest struct {
+	Enabled         *bool            `json:"enabled,omitempty"`
+	Parameters      map[string]int64 `json:"parameters,omitempty"`
+	Channels        *AlertChannels   `json:"channels,omitempty"`
+	CooldownMinutes *int             `json:"cooldown_minutes,omitempty"`
+}
+
+// Alert is an alert a rule fired, or a test.
+type Alert struct {
+	// alt_…
+	ID     string `json:"id"`
+	RuleID string `json:"rule_id"`
+	Type   string `json:"type"`
+	// One of the AlertSeverity constants.
+	Severity string `json:"severity"`
+	Test     bool   `json:"test"`
+	Title    string `json:"title"`
+	// Plain English, at most 600 characters.
+	Summary         string `json:"summary"`
+	SuggestedAction string `json:"suggested_action"`
+	// `ai` when Pantech's model wrote Summary and SuggestedAction from the
+	// alert's own facts, `template` for the fixed wording.
+	SummarySource string        `json:"summary_source"`
+	Facts         []AlertFact   `json:"facts"`
+	Links         []AlertLink   `json:"links"`
+	Channels      AlertChannels `json:"channels"`
+	OccurredAt    time.Time     `json:"occurred_at"`
+	DeliveredAt   *time.Time    `json:"delivered_at"`
+	// `pending`, `sent`, `no_recipients` or `retrying`.
+	DeliveryOutcome      string     `json:"delivery_outcome"`
+	AcknowledgedAt       *time.Time `json:"acknowledged_at"`
+	AcknowledgedByUserID *string    `json:"acknowledged_by_user_id"`
+}
+
+// AlertFact is one fact of an alert, such as the servers created.
+type AlertFact struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
+// AlertLink is a quick link from an alert to a console page.
+type AlertLink struct {
+	// `activity`, `api_key`, `resource`, `sign_ins`, `team` or `billing`.
+	Rel   string `json:"rel"`
+	Label string `json:"label"`
+	// A console path, relative to the console's address.
+	Path string `json:"path"`
+}
+
+// Audit log (Pantech Pro).
+
+// AuditLogEntry is one row of the audit log: a sign-in, or a change made
+// through the console or the API.
+type AuditLogEntry struct {
+	// Opaque; unique within the log.
+	ID string `json:"id"`
+	// `action`, `sign_in` or `account_security` (AuditLogKind constants).
+	Kind       string    `json:"kind"`
+	OccurredAt time.Time `json:"occurred_at"`
+	// To show as is, such as "Created SSH key deploy-key".
+	Summary string        `json:"summary"`
+	Actor   AuditLogActor `json:"actor"`
+	// A dotted action name (`ssh-keys.create`, `instances.stop`),
+	// `sign_in.succeeded` / `sign_in.failed`, or an `account_security.`
+	// action such as `account_security.password_changed`,
+	// `account_security.mfa_added` or `account_security.sessions_revoked`.
+	Action string          `json:"action"`
+	Target *AuditLogTarget `json:"target"`
+	// `allowed` or `refused`.
+	Outcome string `json:"outcome"`
+	// `succeeded`, `failed`, `denied`, `success` or `failure`.
+	Result    string            `json:"result"`
+	Status    *int              `json:"status"`
+	ErrorCode *string           `json:"error_code"`
+	IP        *string           `json:"ip"`
+	UserAgent *string           `json:"user_agent"`
+	Location  *AuditLogLocation `json:"location"`
+	RequestID *string           `json:"request_id"`
+	SignIn    *AuditLogSignIn   `json:"sign_in"`
+	// Set on an account_security row: never a code, an address or anything
+	// the member typed.
+	AccountSecurity *AuditLogAccountSecurity `json:"account_security"`
+	// A JSON object kept by older audit sources (a before and after state),
+	// or JSON null. A value that is not an object is under `value`.
+	Detail json.RawMessage `json:"detail"`
+}
+
+// Audit log row kinds (AuditLogEntry.Kind, AuditLogParams.Kind).
+const (
+	AuditLogKindAction          = "action"
+	AuditLogKindSignIn          = "sign_in"
+	AuditLogKindAccountSecurity = "account_security"
+)
+
+// AuditLogAccountSecurity is a member's own security change.
+type AuditLogAccountSecurity struct {
+	// `totp` or `webauthn`, when the change is about a second factor.
+	FactorType *string `json:"factor_type"`
+	// For a removal: whether two-factor stays on.
+	MFAEnabled *bool `json:"mfa_enabled"`
+	// Whether the change signed the member out of every session.
+	SessionsRevoked bool    `json:"sessions_revoked"`
+	Browser         *string `json:"browser"`
+	OS              *string `json:"os"`
+}
+
+// AuditLogActor is who acted: a member, or an API key with its name.
+type AuditLogActor struct {
+	// `member` or `api_key`.
+	Kind       string  `json:"kind"`
+	UserID     *string `json:"user_id"`
+	Name       *string `json:"name"`
+	Email      *string `json:"email"`
+	APIKeyID   *string `json:"api_key_id"`
+	APIKeyName *string `json:"api_key_name"`
+}
+
+// AuditLogTarget is what was acted on.
+type AuditLogTarget struct {
+	// The id prefix of what was acted on (`sshk`, `vm`).
+	Type string  `json:"type"`
+	ID   *string `json:"id"`
+	Name *string `json:"name"`
+}
+
+// AuditLogLocation is an address's approximate place, from a local location
+// database; the address is never sent elsewhere.
+type AuditLogLocation struct {
+	City        *string `json:"city"`
+	CountryCode *string `json:"country_code"`
+	CountryName *string `json:"country_name"`
+	Network     *string `json:"network"`
+}
+
+// AuditLogSignIn is a sign-in's details.
+type AuditLogSignIn struct {
+	Method           *string `json:"method"`
+	SecondFactor     *string `json:"second_factor"`
+	FailureReason    *string `json:"failure_reason"`
+	Browser          *string `json:"browser"`
+	OS               *string `json:"os"`
+	NewCountry       bool    `json:"new_country"`
+	NewDevice        bool    `json:"new_device"`
+	ImpossibleTravel bool    `json:"impossible_travel"`
+}
+
+// AuditLogExport is one request's worth of the audit log as CSV.
+type AuditLogExport struct {
+	// The CSV, header row first (text/csv, UTF-8).
+	CSV []byte
+	// The cursor for the next request, from the Pantech-Next-Cursor header;
+	// empty on the last.
+	NextCursor string
+}
+
+// Kubernetes cost insights.
+
+// Cost collection states (KubernetesCostStatus.State).
+const (
+	KubernetesCostStateCollecting       = "collecting"
+	KubernetesCostStateWaiting          = "waiting"
+	KubernetesCostStateOff              = "off"
+	KubernetesCostStatePaused           = "paused"
+	KubernetesCostStateExcluded         = "excluded"
+	KubernetesCostStateNotRunning       = "not_running"
+	KubernetesCostStateUnreachable      = "unreachable"
+	KubernetesCostStateUsageUnavailable = "usage_unavailable"
+)
+
+// Node pool verdicts (KubernetesNodePoolCostAdvice.Verdict).
+const (
+	KubernetesNodePoolRightSize     = "right_size"
+	KubernetesNodePoolTooSmall      = "too_small"
+	KubernetesNodePoolTooBig        = "too_big"
+	KubernetesNodePoolNotEnoughData = "not_enough_data"
+)
+
+// KubernetesCostStatus is how a cluster's cost collection is going.
+type KubernetesCostStatus struct {
+	// One of the KubernetesCostState constants.
+	State string `json:"state"`
+	// Your setting: true until you turn it off.
+	Enabled bool `json:"enabled"`
+	// Usage is measured, not only requests (the metrics-server add-on
+	// answers).
+	UsageAvailable bool `json:"usage_available"`
+	// When the cluster was last measured; nil when never.
+	LastSampleAt *time.Time `json:"last_sample_at"`
+}
+
+// KubernetesClusterCosts is what a cluster's nodes cost over a window of
+// days, and how that splits between workloads (AllocatedMinor), capacity
+// nobody used (IdleMinor) and what runs the cluster itself (SharedMinor).
+// Amounts are in minor units of Currency, before VAT, and nil when Priced is
+// false.
+type KubernetesClusterCosts struct {
+	ClusterID string `json:"cluster_id"`
+	// `NGN` or `USD`; nil when no node could be priced.
+	Currency *string `json:"currency"`
+	// The first day, YYYY-MM-DD (UTC).
+	From string `json:"from"`
+	// The day after the last, YYYY-MM-DD (UTC).
+	To string `json:"to"`
+	// `namespace` or `workload`: what Items are.
+	GroupBy        string               `json:"group_by"`
+	Status         KubernetesCostStatus `json:"status"`
+	Priced         bool                 `json:"priced"`
+	TotalMinor     *int64               `json:"total_minor"`
+	AllocatedMinor *int64               `json:"allocated_minor"`
+	IdleMinor      *int64               `json:"idle_minor"`
+	SharedMinor    *int64               `json:"shared_minor"`
+	// Per namespace or workload, costliest first.
+	Items []KubernetesCostItem `json:"items"`
+	// Per day measured, oldest first.
+	Daily []KubernetesCostDay `json:"daily"`
+	// This month's projection; nil before a first complete day, or when
+	// unpriced.
+	Forecast *KubernetesCostForecast `json:"forecast"`
+	Coverage KubernetesCostCoverage  `json:"coverage"`
+}
+
+// KubernetesCostItem is one namespace's or workload's share of a cluster's
+// cost and usage.
+type KubernetesCostItem struct {
+	// Nil when its name is no longer known.
+	Namespace *string `json:"namespace"`
+	// When grouped by workload, else nil. `(pods)`, `(jobs)` and `(other)`
+	// count unowned pods, Jobs no CronJob made and workloads past the limit
+	// a cluster keeps apart.
+	Workload *string `json:"workload"`
+	// When grouped by workload, else nil: Deployment, StatefulSet,
+	// DaemonSet, Job, CronJob, ReplicaSet, Pod or Other.
+	Kind                  *string `json:"kind"`
+	CostMinor             *int64  `json:"cost_minor"`
+	CPUCostMinor          *int64  `json:"cpu_cost_minor"`
+	MemoryCostMinor       *int64  `json:"memory_cost_minor"`
+	CPURequestCoreHours   float64 `json:"cpu_request_core_hours"`
+	CPUUsedCoreHours      float64 `json:"cpu_used_core_hours"`
+	MemoryRequestGiBHours float64 `json:"memory_request_gib_hours"`
+	MemoryUsedGiBHours    float64 `json:"memory_used_gib_hours"`
+	// The most container restarts seen at once on a day.
+	Restarts int64 `json:"restarts"`
+	// The most containers seen at once on a day whose last stop was for
+	// running out of memory.
+	OOMKills int64 `json:"oom_kills"`
+}
+
+// KubernetesCostDay is one day of a cluster's cost.
+type KubernetesCostDay struct {
+	// YYYY-MM-DD (UTC).
+	Date           string `json:"date"`
+	TotalMinor     *int64 `json:"total_minor"`
+	AllocatedMinor *int64 `json:"allocated_minor"`
+	IdleMinor      *int64 `json:"idle_minor"`
+	SharedMinor    *int64 `json:"shared_minor"`
+}
+
+// KubernetesCostForecast is a month's projected cost: the month so far plus
+// the mean of the last complete days for each day left.
+type KubernetesCostForecast struct {
+	// YYYY-MM.
+	Month               string `json:"month"`
+	MonthToDateMinor    int64  `json:"month_to_date_minor"`
+	ProjectedMonthMinor int64  `json:"projected_month_minor"`
+	// How many complete days the daily mean is of (at most 7).
+	BasisDays int `json:"basis_days"`
+}
+
+// KubernetesCostCoverage is how much of the window was measured.
+type KubernetesCostCoverage struct {
+	ObservedNodeHours float64 `json:"observed_node_hours"`
+}
+
+// KubernetesClusterCostRecommendations is a cluster's request changes for
+// its workloads' containers and advice per node pool, over the last week.
+// Nothing is changed for you.
+type KubernetesClusterCostRecommendations struct {
+	ClusterID string               `json:"cluster_id"`
+	Status    KubernetesCostStatus `json:"status"`
+	// The currency of MonthlySavingMinor; nil when unpriced.
+	Currency *string `json:"currency"`
+	// The largest saving first.
+	Workloads []KubernetesWorkloadCostRecommendation `json:"workloads"`
+	// The cluster's own workers are the pool with a nil PoolID.
+	NodePools []KubernetesNodePoolCostAdvice `json:"node_pools"`
+}
+
+// KubernetesWorkloadCostRecommendation is a change to one container's CPU or
+// memory request.
+type KubernetesWorkloadCostRecommendation struct {
+	Namespace *string `json:"namespace"`
+	Workload  *string `json:"workload"`
+	Kind      *string `json:"kind"`
+	Container *string `json:"container"`
+	// `cpu` or `memory`.
+	Resource string `json:"resource"`
+	// `cores` or `bytes`: the unit of the requests and the limit.
+	Unit           string  `json:"unit"`
+	CurrentRequest float64 `json:"current_request"`
+	// Nil when there is no recommendation.
+	RecommendedRequest *float64 `json:"recommended_request"`
+	// 0 when it has none.
+	Limit         float64  `json:"limit"`
+	ChangePercent *float64 `json:"change_percent"`
+	// `increase`, `decrease` or `keep`.
+	Action string `json:"action"`
+	Reason string `json:"reason"`
+	// What a decrease saves a month across its replicas at this cluster's
+	// node prices; nil for an increase or when unpriced.
+	MonthlySavingMinor *int64 `json:"monthly_saving_minor"`
+}
+
+// KubernetesNodePoolCostAdvice is the advice for one node pool.
+type KubernetesNodePoolCostAdvice struct {
+	// Nil for the cluster's own workers.
+	PoolID *string `json:"pool_id"`
+	// `default` for the cluster's own workers.
+	Name    string `json:"name"`
+	Workers int    `json:"workers"`
+	// One of the KubernetesNodePool verdict constants.
+	Verdict                string   `json:"verdict"`
+	Reason                 string   `json:"reason"`
+	CPUAllocatedPercent    *float64 `json:"cpu_allocated_percent"`
+	MemoryAllocatedPercent *float64 `json:"memory_allocated_percent"`
+	// The workers to run instead; nil when none is suggested.
+	SuggestedWorkers *int `json:"suggested_workers"`
+}
+
+// KubernetesClusterCostInsights is whether a cluster's costs are collected,
+// and how collection is going.
+type KubernetesClusterCostInsights struct {
+	ClusterID string               `json:"cluster_id"`
+	Enabled   bool                 `json:"enabled"`
+	Status    KubernetesCostStatus `json:"status"`
+}
+
+// SetKubernetesCostInsightsRequest turns a cluster's cost collection on or
+// off.
+type SetKubernetesCostInsightsRequest struct {
+	// True to collect the cluster's costs, false to stop and remove its
+	// read-only cost add-on.
+	Enabled bool `json:"enabled"`
 }

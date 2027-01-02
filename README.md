@@ -89,7 +89,7 @@ a `Client` does not show it. `c.Me.Get(ctx)` describes the key; `c.Me.Revoke(ctx
 `c.Databases`, `c.Kubernetes`, `c.ObjectStorage`, `c.Buckets`, `c.SSHKeys`, `c.Webhooks`,
 `c.Migrate`, `c.DNS`, `c.Domains`, `c.Registry`, `c.Functions`, `c.IAM`, `c.Certificates`,
 `c.ResourceMap`, `c.Goals`, `c.Operations`, `c.Images` (catalogue and custom images), `c.Apps`
-(one-click apps), `c.Tunnels` (Pantech Tunnel),
+(one-click apps), `c.Tunnels` (Pantech Tunnel), `c.Alerts` (Monitoring and alerts), `c.AuditLog`,
 `c.Catalog` (regions, plans, disk offerings, database engines, Kubernetes versions, the rate card
 and price estimates), `c.Billing` (credit, receipts, usage, FOCUS cost export) and `c.Me`.
 
@@ -927,6 +927,105 @@ if e, ok := pantech.AsError(err); ok && e.HasField("security.waf.mode", pantech.
 }
 ```
 
+## Pantech Pro: monitoring, alerts and the audit log
+
+Monitoring and alerts and the audit log are part of Pantech Pro. On an organization without it,
+their calls answer 402 `PRO_REQUIRED`; an owner turns Pro on from the console's billing page. While
+a renewal is unpaid in its grace days they answer 402 `PRO_RENEWAL_REQUIRED` (alerting and recording
+go on), with when Pro lapses and what the renewal needs:
+
+```go
+if e, ok := pantech.AsError(err); ok {
+	switch e.Code {
+	case pantech.CodeProRequired:
+		// Part of Pantech Pro: an owner can turn it on in the console, under Billing.
+	case pantech.CodeProRenewalRequired:
+		// Renew by *e.GraceUntil; *e.AmountNeededMinor more credit (in e.Currency) covers the month.
+	}
+}
+```
+
+### Alerts
+
+Alert rules tell you when something unusual happens: many servers created or deleted, a spend
+spike, a sign-in from a new country, repeated failed sign-ins, an API key used from a new address,
+a team change, SSH or RDP open to the internet, or high outbound traffic. They only tell; nothing
+is blocked. There is one rule per type (`pantech.AlertType*`), each with its own parameters.
+
+```go
+rule, err := c.Alerts.CreateRule(ctx, pantech.CreateAlertRuleRequest{
+	Type:       pantech.AlertTypeVMBurst,
+	Parameters: map[string]int64{pantech.AlertParamCount: 10, pantech.AlertParamWindowMinutes: 15},
+	Channels:   &pantech.AlertChannels{Email: true, Inbox: true, Webhook: true},
+})
+// 409 ALERT_RULE_EXISTS: there is already a vm_burst rule; change it instead.
+
+_, err = c.Alerts.TestRule(ctx, rule.ID) // one test a minute per rule (429 ALERT_TEST_TOO_SOON)
+
+for a, err := range c.Alerts.All(ctx, nil) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(a.OccurredAt, a.Severity, a.Title, a.Summary, a.SuggestedAction)
+}
+_, err = c.Alerts.Acknowledge(ctx, "alt_123")
+```
+
+`UpdateRule` keeps what you leave out and merges `Parameters`, but `Channels` replaces the rule's
+channels as a whole: send the rule's current channels with your change (`GetRule` reads it).
+`CreateRule` is replayed on its Idempotency-Key, so it is retried safely; changing, deleting,
+testing and acknowledging are not replayed by the API and are never retried after a lost answer.
+
+### Audit log
+
+The audit log lists members' sign-ins, their own security changes (password, two-factor, passkeys,
+sessions) and every change made through the console and the API, for 13 months and only for the
+time the organization had Pro. The key needs a policy that names `audit_logs:Read` (a key with no policy cannot read
+it, even an owner's).
+
+```go
+for e, err := range c.AuditLog.All(ctx, &pantech.AuditLogParams{Kind: "action", Outcome: "refused"}) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(e.OccurredAt, e.Summary, e.Outcome)
+}
+
+// The same filters as CSV, up to 5,000 rows per request.
+params := &pantech.AuditLogParams{From: time.Now().AddDate(0, -1, 0)}
+for {
+	out, err := c.AuditLog.Export(ctx, params)
+	if err != nil {
+		return err
+	}
+	os.Stdout.Write(out.CSV) // each request's CSV starts with the header row
+	if out.NextCursor == "" {
+		break
+	}
+	params.Cursor = out.NextCursor
+}
+```
+
+## Kubernetes cost insights
+
+What a cluster's nodes cost, split between your workloads, capacity nobody used and what runs the
+cluster itself, from a read-only cost add-on in the cluster. Amounts are in minor units, before
+VAT, and nil while the nodes cannot be priced (`Priced` is false).
+
+```go
+costs, err := c.Kubernetes.GetCosts(ctx, "k8s_123", &pantech.KubernetesCostsParams{GroupBy: "workload"})
+for _, it := range costs.Items {
+	if it.CostMinor != nil {
+		fmt.Println(*it.Namespace, *it.Workload, *it.CostMinor)
+	}
+}
+advice, err := c.Kubernetes.GetCostRecommendations(ctx, "k8s_123") // request changes, node pool verdicts
+_, err = c.Kubernetes.SetCostInsights(ctx, "k8s_123", pantech.SetKubernetesCostInsightsRequest{Enabled: false})
+```
+
+Collection is on for every cluster until you turn it off; `GetCostInsights` says how it is going
+(`Status.State`). Turning it off removes the add-on; figures already collected are kept for 90 days.
+
 ## Prices
 
 `c.Catalog.GetRateCard` returns every public price (meters, plans, fixed amounts) in each currency,
@@ -975,8 +1074,9 @@ Routes the API does not replay are retried only on `429`, which the API refuses 
 creating or deleting an SSH key, opening an instance console, rotating an instance's Dynamic IP,
 testing, deleting, rotating the secret of or redelivering a webhook, and non-replaying object
 storage writes (creating or revoking an access key, emptying a bucket, copying or deleting objects,
-and starting or completing a multipart upload), revealing a one-click app's password, and creating a
-tunnel credential. `WithNoRetry()` sends a call once. Cancelling the
+and starting or completing a multipart upload), revealing a one-click app's password, creating a
+tunnel credential, and changing, deleting, testing an alert rule or acknowledging an alert. A `429 ALERT_TEST_TOO_SOON` is returned at once with
+its `RetryAfter`. `WithNoRetry()` sends a call once. Cancelling the
 context stops a call and its retries at once.
 
 ## Development

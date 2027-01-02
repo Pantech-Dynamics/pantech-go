@@ -28,7 +28,7 @@ import (
 )
 
 // Version is this SDK's version. It goes into the default User-Agent.
-const Version = "0.17.0"
+const Version = "0.18.0"
 
 // DefaultBaseURL is the production public API. Every path is relative to it.
 const DefaultBaseURL = "https://api.pantechdynamics.com/public/v1"
@@ -75,6 +75,8 @@ type Client struct {
 	Snapshots           *SnapshotsService
 	Databases           *DatabasesService
 	Kubernetes          *KubernetesService
+	Alerts              *AlertsService
+	AuditLog            *AuditLogService
 	SSHKeys             *SSHKeysService
 	Webhooks            *WebhooksService
 	Migrate             *MigrateService
@@ -219,6 +221,8 @@ func NewClient(opts ...Option) (*Client, error) {
 	c.Snapshots = &SnapshotsService{c}
 	c.Databases = &DatabasesService{c}
 	c.Kubernetes = &KubernetesService{c}
+	c.Alerts = &AlertsService{c}
+	c.AuditLog = &AuditLogService{c}
 	c.SSHKeys = &SSHKeysService{c}
 	c.Webhooks = &WebhooksService{c}
 	c.Migrate = &MigrateService{c}
@@ -308,8 +312,10 @@ func WithNoRetry() RequestOption {
 // redelivering a webhook, non-replaying object storage actions such as
 // creating or revoking an access key, emptying a bucket, copying or deleting
 // objects, or starting/completing a multipart upload, revealing a one-click
-// app's password, and creating a tunnel credential), which are retried only
-// on 429. A non-2xx answer is returned as an *Error.
+// app's password, creating a tunnel credential, and changing, deleting or testing an alert rule
+// or acknowledging an alert),
+// which are retried only on 429. A 429 ALERT_TEST_TOO_SOON is returned at
+// once. A non-2xx answer is returned as an *Error.
 func (c *Client) Do(ctx context.Context, method, path string, query url.Values, body, out any, opts ...RequestOption) error {
 	var ro requestOptions
 	for _, opt := range opts {
@@ -349,6 +355,10 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 			return fmt.Errorf("pantech: %s %s: %w", method, path, ctx.Err())
 		}
 		if err == nil && res.status >= 200 && res.status < 300 {
+			if raw, ok := out.(*rawResponse); ok {
+				raw.body, raw.header = res.body, res.header
+				return nil
+			}
 			return decodeBody(res.body, out)
 		}
 		if err == nil && res.status >= 300 && res.status < 400 {
@@ -363,7 +373,8 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 		// A wait longer than maxRetryAfter (a daily bound, such as goal
 		// drafts) is not slept through: retrying sooner would only be refused
 		// again, so the error, with its RetryAfter, is returned at once.
-		if !ro.noRetry && attempt < c.maxRetries && retryAfter <= maxRetryAfter && shouldRetry(replays, status, err) {
+		if !ro.noRetry && attempt < c.maxRetries && retryAfter <= maxRetryAfter && shouldRetry(replays, status, err) &&
+			(err != nil || !refusedUntilLater(status, res.body)) {
 			if err := c.sleep(ctx, c.backoff(attempt, retryAfter)); err != nil {
 				return fmt.Errorf("pantech: %s %s: %w", method, path, err)
 			}
@@ -374,6 +385,14 @@ func (c *Client) Do(ctx context.Context, method, path string, query url.Values, 
 		}
 		return newError(res.status, res.header, res.body)
 	}
+}
+
+// rawResponse, passed to Do as out, receives a 2xx answer's body and
+// headers as they are, for answers that are not JSON and carry something in
+// a header, such as the audit log's CSV export and its next cursor.
+type rawResponse struct {
+	body   []byte
+	header http.Header
 }
 
 type response struct {
