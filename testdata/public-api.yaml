@@ -15927,7 +15927,7 @@ paths:
 
         Returns `202 Accepted` with one entry in `data` per address: those in `public_ip_ids` first, in the order sent, then the new ones. Each entry's `resource_id` is the public IP. Poll `GET /public/v1/operations/{operation_id}` for each, until `status` is `succeeded` or `failed`. An address that was already on this instance has an empty `operation_id`.
 
-        The first address maps to the instance's main private address. Every further one maps to an extra private address, which you must add inside the instance's operating system: see `guest_ip` in *List an instance's public IPs*.
+        If no public IP maps to the instance's main private address yet, one of these does: normally the first in `data`. Every other one maps to an extra private address, which you must add inside the instance's operating system. Once the operations finish, read `is_secondary_ip` and `guest_ip` in *List an instance's public IPs* to see which is which.
 
         Each new address is billed monthly: see *Price a public IP*. Send an `Idempotency-Key`. A retry with the same key returns the original operations instead of adding more addresses.
 
@@ -18471,7 +18471,7 @@ paths:
         - **Country rules** are part of the WAF add-on.
         - **Rate limits, IP lists, trusted proxies and `cidr_presets`** are free.
 
-        Returns `202 Accepted` with an `operation_id`. Settings that change nothing return an empty `operation_id`. Needs the `load_balancers:UpdateSecurity` permission. Available once load balancer security is enabled for your organization.
+        Returns `202 Accepted` with an `operation_id`. Settings that change nothing return an empty `operation_id`. Needs the `load_balancers:UpdateSecurity` permission.
 
         **Scope:** `write`.
       operationId: setLoadBalancerSecurity
