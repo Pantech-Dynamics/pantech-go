@@ -37,11 +37,14 @@ type Error struct {
 	// AmountNeededMinor, TotalMinor and CreditBalanceMinor, on 402
 	// PRO_RENEWAL_REQUIRED, are how much more credit the month needs, the
 	// month's total with VAT and the organization's credit, in minor units of
-	// Currency; nil otherwise.
+	// Currency; nil otherwise. They are also nil on PRO_RENEWAL_REQUIRED when
+	// the caller may not read Pantech Pro's billing, so check each pointer
+	// before using it, even after IsCode(err, CodeProRenewalRequired).
 	AmountNeededMinor  *int64
 	TotalMinor         *int64
 	CreditBalanceMinor *int64
-	// Currency is the currency of those amounts (NGN or USD), or empty.
+	// Currency is the currency of those amounts (NGN or USD), or empty when
+	// they are nil.
 	Currency string
 }
 

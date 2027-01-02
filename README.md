@@ -940,10 +940,19 @@ if e, ok := pantech.AsError(err); ok {
 	case pantech.CodeProRequired:
 		// Part of Pantech Pro: an owner can turn it on in the console, under Billing.
 	case pantech.CodeProRenewalRequired:
-		// Renew by *e.GraceUntil; *e.AmountNeededMinor more credit (in e.Currency) covers the month.
+		// Renew by *e.GraceUntil. The amounts are nil when this key may not read Pro's billing.
+		if e.AmountNeededMinor != nil {
+			// *e.AmountNeededMinor more credit (in e.Currency) covers the month.
+		} else {
+			// Ask an owner to renew Pro from the console's billing page.
+		}
 	}
 }
 ```
+
+`AmountNeededMinor`, `TotalMinor` and `CreditBalanceMinor` are nil, and `Currency` empty, when the
+caller may not read Pantech Pro's billing, even on `PRO_RENEWAL_REQUIRED`: check each pointer before
+using it.
 
 ### Alerts
 
@@ -993,12 +1002,20 @@ for e, err := range c.AuditLog.All(ctx, &pantech.AuditLogParams{Kind: "action", 
 
 // The same filters as CSV, up to 5,000 rows per request.
 params := &pantech.AuditLogParams{From: time.Now().AddDate(0, -1, 0)}
-for {
+for first := true; ; first = false {
 	out, err := c.AuditLog.Export(ctx, params)
 	if err != nil {
 		return err
 	}
-	os.Stdout.Write(out.CSV) // each request's CSV starts with the header row
+	rows := out.CSV // each request's CSV starts with the header row: keep only the first one
+	if !first {
+		if i := bytes.IndexByte(rows, '\n'); i >= 0 {
+			rows = rows[i+1:]
+		} else {
+			rows = nil
+		}
+	}
+	os.Stdout.Write(rows)
 	if out.NextCursor == "" {
 		break
 	}
@@ -1014,9 +1031,15 @@ VAT, and nil while the nodes cannot be priced (`Priced` is false).
 
 ```go
 costs, err := c.Kubernetes.GetCosts(ctx, "k8s_123", &pantech.KubernetesCostsParams{GroupBy: "workload"})
+name := func(s *string, unknown string) string {
+	if s == nil {
+		return unknown // a namespace whose name is no longer known
+	}
+	return *s
+}
 for _, it := range costs.Items {
 	if it.CostMinor != nil {
-		fmt.Println(*it.Namespace, *it.Workload, *it.CostMinor)
+		fmt.Println(name(it.Namespace, "(unknown)"), name(it.Workload, "-"), *it.CostMinor)
 	}
 }
 advice, err := c.Kubernetes.GetCostRecommendations(ctx, "k8s_123") // request changes, node pool verdicts

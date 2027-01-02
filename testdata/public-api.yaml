@@ -10,7 +10,7 @@ info:
 
     **Authentication.** Every request needs an API key: `Authorization: Bearer PAN_…`. Create one in the console under Organization › API keys. A `read` key can call every GET; a `write` key can also create, change and delete. A key acts as the member who created it, with no more access than they have. `DELETE /me` revokes the key that sends it. A key's name, scopes, key policy and expiry (earlier only) can be changed in the console without replacing the key: its secret stays the same, and the next request made with it follows the new settings. An open event stream ends within 30 seconds with an `API_KEY_CHANGED` event; reconnect it. Keys are managed only in the console, never with a key.
 
-    **AI apps.** When a member connects an AI app (an AI assistant or coding tool) to Pantech, the app is given an API key of kind `ai_app`, shown under Organization › AI apps; `GET /me` reports `kind` and `client_name`. Its access is the level the member chose: `read` (Read only), `write` (Manage) or `write` plus `delete` (Manage and delete). An `ai_app` key with `write` but not `delete` can create and change resources but cannot make a destructive call — every DELETE except `DELETE /me`, closing SSH access and disconnecting a cloud account (which only take access away), plus rebuilding or restoring an instance, and lowering a snapshot schedule's `retention_count` (these operations are marked `x-destructive`); it gets `403 INSUFFICIENT_SCOPE` instead. A standard key's `write` covers destructive calls as it always has. Owners can turn AI app access off for the whole organization: every request made with an `ai_app` key, and every request sent by Pantech's MCP server (it sends the header `Pantech-Client: mcp/<version>`, whatever key it uses), then gets `403 AI_APPS_DISABLED` until it is turned back on. `DELETE /me` keeps working so an app can always be disconnected.
+    **AI apps.** When a member connects an AI app (an AI assistant or coding tool) to Pantech, the app is given an API key of kind `ai_app`, shown under Organization › AI apps; `GET /me` reports `kind` and `client_name`. Its access is the level the member chose: `read` (Read only), `write` (Manage) or `write` plus `delete` (Manage and delete). An `ai_app` key with `write` but not `delete` can create and change resources but cannot make a destructive call — every DELETE except `DELETE /me`, deleting an alert rule (which only stops notices), closing SSH access and disconnecting a cloud account (which only take access away), plus rebuilding or restoring an instance, and lowering a snapshot schedule's `retention_count` (these operations are marked `x-destructive`); it gets `403 INSUFFICIENT_SCOPE` instead. A standard key's `write` covers destructive calls as it always has. Owners can turn AI app access off for the whole organization: every request made with an `ai_app` key, and every request sent by Pantech's MCP server (it sends the header `Pantech-Client: mcp/<version>`, whatever key it uses), then gets `403 AI_APPS_DISABLED` until it is turned back on. `DELETE /me` keeps working so an app can always be disconnected.
 
     **Suspended organizations.** When Pantech Dynamics suspends an organization by hand, every request made with any of its keys gets `403 ORGANIZATION_SUSPENDED`, reads included, until the suspension is lifted; only `DELETE /me` keeps working. An owner or admin can see why and appeal from the console. A suspension for an unpaid balance does not do this: it refuses only what it always has (new billable resources, starting stopped instances) with `409 ACCOUNT_SUSPENDED`.
 
@@ -25166,7 +25166,7 @@ paths:
         - Alerts
       summary: Create an alert rule
       description: |-
-        Adds a rule. One rule per type: a second answers `409 ALERT_RULE_EXISTS`, so a retry of a create that succeeded is answered the same way. Left out: enabled, email and inbox to the owners and admins, a 60-minute cooldown. Only events after the rule is created count.
+        Adds a rule. One rule per type: a second create of the same type answers `409 ALERT_RULE_EXISTS`. A retry with the same `Idempotency-Key` is not a second create: it returns the rule the first request made. Left out: enabled, email and inbox to the owners and admins, a 60-minute cooldown. Only events after the rule is created count.
 
         **Scope:** `write`.
       operationId: createAlertRule
@@ -25336,7 +25336,7 @@ paths:
         - Alerts
       summary: Change an alert rule
       description: |-
-        Fields left out keep their value; `parameters` is merged onto the rule's. Any change starts the rule over: it is no longer firing and only events from now on count.
+        Fields left out keep their value; `parameters` is merged onto the rule's. `channels` is replaced as a whole: a channel field you leave out is turned off and left-out recipients are cleared, so read the rule and send its complete `channels` with your change. Any change starts the rule over: it is no longer firing and only events from now on count.
 
         **Scope:** `write`.
       operationId: updateAlertRule
@@ -25351,7 +25351,7 @@ paths:
           description: "The rule's id, e.g. `alr_...`."
           schema:
             type: string
-        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/IdempotencyKeyNoReplay"
       requestBody:
         required: true
         content:
@@ -25563,7 +25563,7 @@ paths:
           description: "The rule's id, e.g. `alr_...`."
           schema:
             type: string
-        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/IdempotencyKeyNoReplay"
       responses:
         202:
           description: "Queued; it is sent within seconds."
@@ -25750,7 +25750,7 @@ paths:
           description: "The alert's id, e.g. `alt_...`."
           schema:
             type: string
-        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/IdempotencyKeyNoReplay"
       responses:
         200:
           description: "The alert."
@@ -39317,6 +39317,14 @@ components:
       in: header
       required: true
       description: "A unique value per change, e.g. a UUID. Retrying with the same key returns the original result instead of repeating the change; reusing it for a different request is an error. Required on every POST, PUT and PATCH; optional on DELETE."
+      schema:
+        type: string
+        maxLength: 255
+    IdempotencyKeyNoReplay:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: "Required, but this endpoint does not replay: a repeat with the same key runs again instead of returning the first result. Repeating it changes nothing more, except a rule test, which is limited to one a minute."
       schema:
         type: string
         maxLength: 255
