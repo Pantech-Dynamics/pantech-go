@@ -16,7 +16,7 @@ info:
 
     **Asynchronous changes.** Writes return `202 Accepted` with an `operation_id`. Poll `GET /operations/{operation_id}` (or stream `/events`) until `status` is `succeeded` or `failed`. A new instance or database returns an order instead: follow `GET /instance-orders/{order_id}` or `GET /database-orders/{order_id}`.
 
-    **Idempotency.** Every POST, PUT and PATCH needs an `Idempotency-Key` header; on a DELETE it is optional. Retrying with the same key returns the original result instead of repeating the change. A DELETE sent without one runs as a new request each time: a repeat answers from the resource's state (already being deleted, or gone). Some endpoints do not replay, and say so: `POST /ssh-keys`, `POST /instances/{instance_id}/app/credentials`, `DELETE /ssh-keys/{ssh_key_id}`, `POST /instances/{instance_id}/console`, and the webhook test, delete, secret rotation and redelivery endpoints.
+    **Idempotency.** Every POST, PUT and PATCH needs an `Idempotency-Key` header; on a DELETE it is optional. Retrying with the same key returns the original result instead of repeating the change. A DELETE sent without one runs as a new request each time: a repeat answers from the resource's state (already being deleted, or gone). Some endpoints do not replay, and say so: `POST /ssh-keys`, `POST /instances/{instance_id}/app/credentials`, `DELETE /ssh-keys/{ssh_key_id}`, `POST /instances/{instance_id}/console`, the webhook test, delete, secret rotation and redelivery endpoints, and, for alert rules, `PATCH /alert-rules/{alert_rule_id}`, `DELETE /alert-rules/{alert_rule_id}`, `POST /alert-rules/{alert_rule_id}/test` and `POST /alerts/{alert_id}/acknowledge` (repeating them changes nothing more, except a test, which is limited to one a minute). `POST /alert-rules` replays: a retry with the same key returns the rule it created.
 
     **Errors.** Every error is `application/problem+json` with a stable `code`, a plain-language `detail` that says what went wrong and what to do, and a `request_id` to quote to support. Branch on `code`, never on `detail`. A `422 VALIDATION_FAILED` lists each invalid field in `errors` (`field`, `code`, `message`). Each endpoint below lists the codes it can return. Two more apply everywhere: `404 ROUTE_NOT_FOUND` (no endpoint matches the method and path) and `500 INTERNAL` (something failed on our side; retry with the same `Idempotency-Key`, and contact support with the `request_id` if it persists).
 
@@ -562,7 +562,7 @@ paths:
 
         **Access:** the key's member must hold `audit_logs:Read` (owners and admins do; a member needs a policy that names it, as `*:Read` does not), and the key's own policy must name `audit_logs:Read`: a key with no policy, even an owner's, cannot read the audit log, so create a key whose policy allows `audit_logs:Read`. Then the organization must be on Pantech Pro, else `402 PRO_REQUIRED`.
 
-        **Filters** combine with AND: `member_id`, `api_key_id`, `action` (exact or prefix), `resource_type`, `resource_id`, `outcome` (`allowed`, `refused`), `kind` (`action`, `sign_in`), `from`, `to`. History is 13 months. Send `next_cursor` back as `cursor` with the same filters.
+        **Filters** combine with AND: `member_id`, `api_key_id`, `action` (exact or prefix), `resource_type`, `resource_id`, `outcome` (`allowed`, `refused`), `kind` (`action`, `sign_in`, `account_security`), `from` (inclusive), `to` (exclusive). History is 13 months, and only the time the organization had Pantech Pro (paid or granted months and the grace days after them) is shown. Send `next_cursor` back as `cursor` with the same filters until it is null.
 
         **Scope:** `read`.
       operationId: listAuditLog
@@ -571,24 +571,24 @@ paths:
       x-scope: read
       x-order: 2515
       parameters:
-        - {name: member_id, in: query, schema: {type: string, pattern: "^usr_", maxLength: 64}}
-        - {name: api_key_id, in: query, schema: {type: string, pattern: "^key_", maxLength: 64}}
-        - {name: action, in: query, schema: {type: string, maxLength: 96}}
-        - {name: resource_type, in: query, schema: {type: string, maxLength: 32}}
-        - {name: resource_id, in: query, schema: {type: string, maxLength: 64}}
-        - {name: outcome, in: query, schema: {type: string, enum: [allowed, refused]}}
-        - {name: kind, in: query, schema: {type: string, enum: [action, sign_in]}}
-        - {name: from, in: query, schema: {type: string, format: date-time}}
-        - {name: to, in: query, schema: {type: string, format: date-time}}
-        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
-        - {name: cursor, in: query, schema: {type: string, maxLength: 1024}}
+        - {name: member_id, in: query, description: "One member's actions, sign-ins and account security changes.", schema: {type: string, pattern: "^usr_", maxLength: 64}}
+        - {name: api_key_id, in: query, description: "One API key's actions. Sign-ins and account security changes are left out.", schema: {type: string, pattern: "^key_", maxLength: 64}}
+        - {name: action, in: query, description: "An action name, or a prefix of one: `instances.`, `sign_in.`, `account_security.`.", schema: {type: string, maxLength: 96}}
+        - {name: resource_type, in: query, description: "A resource type such as `ssh_key`, or an id prefix such as `sshk`. Actions only.", schema: {type: string, maxLength: 32}}
+        - {name: resource_id, in: query, description: "One resource's actions.", schema: {type: string, maxLength: 64}}
+        - {name: outcome, in: query, description: "`allowed`: what the platform let happen (it may still have failed); `refused`: what it refused.", schema: {type: string, enum: [allowed, refused]}}
+        - {name: kind, in: query, description: "One kind of row.", schema: {type: string, enum: [action, sign_in, account_security]}}
+        - {name: from, in: query, description: "Inclusive, RFC 3339. Earlier than 13 months ago is read as 13 months ago.", schema: {type: string, format: date-time}}
+        - {name: to, in: query, description: "Exclusive, RFC 3339.", schema: {type: string, format: date-time}}
+        - {name: limit, in: query, description: "Rows per page.", schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {name: cursor, in: query, description: "The previous page's `next_cursor`, with the same filters.", schema: {type: string, maxLength: 1024}}
       responses:
         200:
           description: A page of the audit log.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AuditLogPage"
+                $ref: "#/components/schemas/AuditLogList"
         400:
           description: "`INVALID_QUERY` names the bad filter or cursor; `INVALID_FILTER` a bad time."
           content:
@@ -598,7 +598,10 @@ paths:
         401:
           $ref: "#/components/responses/Unauthenticated"
         402:
-          description: "`PRO_REQUIRED`: the organization is not on Pantech Pro, or Pro is paused by a suspension."
+          description: |-
+            `PRO_REQUIRED`: the organization has never had Pantech Pro, or a suspension pauses it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days. Coverage, streaming and alerts go on, but this page waits for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
+            After Pro lapses (grace ended unpaid, or a cancelled Pro reached its period's end) this read keeps working for the time Pro covered.
           content:
             "application/problem+json":
               schema:
@@ -634,17 +637,17 @@ paths:
       x-scope: read
       x-order: 2516
       parameters:
-        - {name: member_id, in: query, schema: {type: string, pattern: "^usr_", maxLength: 64}}
-        - {name: api_key_id, in: query, schema: {type: string, pattern: "^key_", maxLength: 64}}
-        - {name: action, in: query, schema: {type: string, maxLength: 96}}
-        - {name: resource_type, in: query, schema: {type: string, maxLength: 32}}
-        - {name: resource_id, in: query, schema: {type: string, maxLength: 64}}
-        - {name: outcome, in: query, schema: {type: string, enum: [allowed, refused]}}
-        - {name: kind, in: query, schema: {type: string, enum: [action, sign_in]}}
-        - {name: from, in: query, schema: {type: string, format: date-time}}
-        - {name: to, in: query, schema: {type: string, format: date-time}}
-        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 5000, default: 5000}}
-        - {name: cursor, in: query, schema: {type: string, maxLength: 1024}}
+        - {name: member_id, in: query, description: "One member's actions, sign-ins and account security changes.", schema: {type: string, pattern: "^usr_", maxLength: 64}}
+        - {name: api_key_id, in: query, description: "One API key's actions. Sign-ins and account security changes are left out.", schema: {type: string, pattern: "^key_", maxLength: 64}}
+        - {name: action, in: query, description: "An action name, or a prefix of one: `instances.`, `sign_in.`, `account_security.`.", schema: {type: string, maxLength: 96}}
+        - {name: resource_type, in: query, description: "A resource type such as `ssh_key`, or an id prefix such as `sshk`. Actions only.", schema: {type: string, maxLength: 32}}
+        - {name: resource_id, in: query, description: "One resource's actions.", schema: {type: string, maxLength: 64}}
+        - {name: outcome, in: query, description: "`allowed`: what the platform let happen (it may still have failed); `refused`: what it refused.", schema: {type: string, enum: [allowed, refused]}}
+        - {name: kind, in: query, description: "One kind of row.", schema: {type: string, enum: [action, sign_in, account_security]}}
+        - {name: from, in: query, description: "Inclusive, RFC 3339. Earlier than 13 months ago is read as 13 months ago.", schema: {type: string, format: date-time}}
+        - {name: to, in: query, description: "Exclusive, RFC 3339.", schema: {type: string, format: date-time}}
+        - {name: limit, in: query, description: "Rows in this CSV.", schema: {type: integer, minimum: 1, maximum: 5000, default: 5000}}
+        - {name: cursor, in: query, description: "The previous request's `Pantech-Next-Cursor`, with the same filters.", schema: {type: string, maxLength: 1024}}
       responses:
         200:
           description: The CSV.
@@ -666,7 +669,10 @@ paths:
         401:
           $ref: "#/components/responses/Unauthenticated"
         402:
-          description: "`PRO_REQUIRED`."
+          description: |-
+            `PRO_REQUIRED`: the organization has never had Pantech Pro, or a suspension pauses it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days. Coverage, streaming and alerts go on, but this page waits for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
+            After Pro lapses (grace ended unpaid, or a cancelled Pro reached its period's end) this read keeps working for the time Pro covered.
           content:
             "application/problem+json":
               schema:
@@ -21736,6 +21742,7 @@ paths:
       security:
         - apiKey: []
       x-scope: read
+      x-order: 2650
       parameters:
         - name: cluster_id
           in: path
@@ -21816,6 +21823,7 @@ paths:
       security:
         - apiKey: []
       x-scope: read
+      x-order: 2651
       parameters:
         - name: cluster_id
           in: path
@@ -21861,6 +21869,7 @@ paths:
       security:
         - apiKey: []
       x-scope: read
+      x-order: 2652
       parameters:
         - name: cluster_id
           in: path
@@ -21905,6 +21914,7 @@ paths:
       security:
         - apiKey: []
       x-scope: write
+      x-order: 2653
       parameters:
         - name: cluster_id
           in: path
@@ -21927,7 +21937,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/KubernetesClusterCostInsights"
         400:
-          description: "Bad request."
+          description: |-
+            `IDEMPOTENCY_KEY_REQUIRED`: the `Idempotency-Key` header is missing. Send a new unique value, such as a UUID, with every write.
+            `INVALID_IDEMPOTENCY_KEY`: the `Idempotency-Key` header is longer than 255 characters. Use a shorter value.
+            `INVALID_REQUEST_BODY`: the body is not a single valid JSON object. Send one JSON object with the fields documented for this endpoint.
           content:
             "application/problem+json":
               schema:
@@ -25122,7 +25135,9 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         402:
           description: |-
-            `PRO_REQUIRED`: Monitoring and alerts are part of Pantech Pro and your organization does not have it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_REQUIRED`: the organization has never had Pantech Pro, or a suspension pauses it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days. Coverage, streaming and alerts go on, but this page waits for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
+            After Pro lapses (grace ended unpaid, or a cancelled Pro reached its period's end) this read keeps working for the time Pro covered.
           content:
             "application/problem+json":
               schema:
@@ -25204,7 +25219,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         402:
           description: |-
-            `PRO_REQUIRED`: Monitoring and alerts are part of Pantech Pro and your organization does not have it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_REQUIRED`: the organization has no active Pantech Pro (never had it, it lapsed, or a suspension pauses it). Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days: changes wait for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
           content:
             "application/problem+json":
               schema:
@@ -25252,6 +25268,69 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
   /public/v1/alert-rules/{alert_rule_id}:
+    get:
+      tags:
+        - Alerts
+      summary: Get an alert rule
+      description: |-
+        One of your organization's alert rules.
+
+        **Scope:** `read`.
+      operationId: getAlertRule
+      security:
+        - apiKey: []
+      x-scope: read
+      x-order: 2607
+      parameters:
+        - name: alert_rule_id
+          in: path
+          required: true
+          description: "The rule's id, e.g. `alr_...`."
+          schema:
+            type: string
+      responses:
+        200:
+          description: "The rule."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertRule"
+        401:
+          $ref: "#/components/responses/Unauthenticated"
+        402:
+          description: |-
+            `PRO_REQUIRED`: the organization has never had Pantech Pro, or a suspension pauses it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days. Coverage, streaming and alerts go on, but this page waits for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
+            After Pro lapses (grace ended unpaid, or a cancelled Pro reached its period's end) this read keeps working for the time Pro covered.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        403:
+          description: |-
+            `INSUFFICIENT_SCOPE`: the API key lacks the `read` scope. Use a key with that scope.
+            `ACCESS_DENIED`: the member who created the key lacks `alerts:Read`. Use a key created by someone who has it.
+            `AI_APPS_DISABLED`: the organization has turned AI app access off, and this request was made with an AI app's key or sent by Pantech's MCP server.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        404:
+          description: |-
+            `ALERT_RULE_NOT_FOUND` or `NOT_FOUND`: no alert rule with this id exists in your organization.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
+        429:
+          $ref: "#/components/responses/RateLimited"
+        503:
+          description: |-
+            `ALERTS_UNAVAILABLE`: Monitoring and alerts are not available on this deployment yet. Try again later.
+          content:
+            "application/problem+json":
+              schema:
+                $ref: "#/components/schemas/Problem"
     patch:
       tags:
         - Alerts
@@ -25316,7 +25395,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         402:
           description: |-
-            `PRO_REQUIRED`: Monitoring and alerts are part of Pantech Pro and your organization does not have it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_REQUIRED`: the organization has no active Pantech Pro (never had it, it lapsed, or a suspension pauses it). Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days: changes wait for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
           content:
             "application/problem+json":
               schema:
@@ -25423,7 +25503,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         402:
           description: |-
-            `PRO_REQUIRED`: Monitoring and alerts are part of Pantech Pro and your organization does not have it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_REQUIRED`: the organization has no active Pantech Pro (never had it, it lapsed, or a suspension pauses it). Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days: changes wait for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
           content:
             "application/problem+json":
               schema:
@@ -25519,7 +25600,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         402:
           description: |-
-            `PRO_REQUIRED`: Monitoring and alerts are part of Pantech Pro and your organization does not have it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_REQUIRED`: the organization has no active Pantech Pro (never had it, it lapsed, or a suspension pauses it). Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days: changes wait for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
           content:
             "application/problem+json":
               schema:
@@ -25548,13 +25630,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Problem"
         429:
-          description: |-
-            `ALERT_TEST_TOO_SOON`: this rule sent a test less than a minute ago. Wait for `Retry-After` seconds.
-            `RATE_LIMITED`: too many requests for this key. Wait for `Retry-After` seconds.
-          content:
-            "application/problem+json":
-              schema:
-                $ref: "#/components/schemas/Problem"
+          $ref: "#/components/responses/AlertTestTooSoon"
         503:
           description: |-
             `ALERTS_UNAVAILABLE`: Monitoring and alerts are not available on this deployment yet. Try again later.
@@ -25627,7 +25703,9 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         402:
           description: |-
-            `PRO_REQUIRED`: Monitoring and alerts are part of Pantech Pro and your organization does not have it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_REQUIRED`: the organization has never had Pantech Pro, or a suspension pauses it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days. Coverage, streaming and alerts go on, but this page waits for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
+            After Pro lapses (grace ended unpaid, or a cancelled Pro reached its period's end) this read keeps working for the time Pro covered.
           content:
             "application/problem+json":
               schema:
@@ -25709,7 +25787,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         402:
           description: |-
-            `PRO_REQUIRED`: Monitoring and alerts are part of Pantech Pro and your organization does not have it. Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_REQUIRED`: the organization has no active Pantech Pro (never had it, it lapsed, or a suspension pauses it). Only answered after the permission check passes, so a caller without the permission always gets `ACCESS_DENIED` instead.
+            `PRO_RENEWAL_REQUIRED`: Pantech Pro's renewal is unpaid and in its grace days: changes wait for the renewal. The problem also carries `grace_until`, `amount_needed_minor`, `total_minor`, `credit_balance_minor` and `currency`.
           content:
             "application/problem+json":
               schema:
@@ -39250,6 +39329,19 @@ components:
         type: string
         maxLength: 255
   responses:
+    AlertTestTooSoon:
+      description: |-
+        `ALERT_TEST_TOO_SOON`: this rule sent a test less than a minute ago. Wait for `Retry-After` seconds (60).
+        `RATE_LIMITED`: too many requests for this key. Wait for `Retry-After` seconds.
+      headers:
+        Retry-After:
+          description: Seconds to wait before testing this rule again.
+          schema:
+            type: integer
+      content:
+        "application/problem+json":
+          schema:
+            $ref: "#/components/schemas/Problem"
     Unauthenticated:
       description: |-
         `UNAUTHENTICATED`: the request has no API key, or the key is mistyped, revoked or expired, or its creator has left the organization. Send `Authorization: Bearer PAN_…` with a valid key; create one in the console under Organization › API keys.
@@ -46995,7 +47087,7 @@ components:
                 type: string
               product:
                 type: string
-                description: "`compute`, `block_storage`, `networking`, `dns`, `object_storage`, `databases`, `functions` or `container_registry`."
+                description: "`compute`, `block_storage`, `networking`, `dns`, `object_storage`, `databases`, `functions`, `container_registry` or `pro` (Pantech Pro, a month per organization; listed only while Pro is switched on for customers)."
               name:
                 type: string
               kind:
@@ -47746,10 +47838,10 @@ components:
           description: "Pass as `cursor` for the next page; null on the last."
     AuditLogEntry:
       type: object
-      required: [id, kind, occurred_at, summary, actor, action, target, outcome, result, status, error_code, ip, user_agent, location, request_id, sign_in, detail]
+      required: [id, kind, occurred_at, summary, actor, action, target, outcome, result, status, error_code, ip, user_agent, location, request_id, sign_in, account_security, detail]
       properties:
         id: {type: string, description: Opaque; unique within the log.}
-        kind: {type: string, enum: [action, sign_in]}
+        kind: {type: string, enum: [action, sign_in, account_security], description: "action: a change made through the console or the API; sign_in: a member's sign-in attempt; account_security: a member's own security change (password, two-factor, passkeys, recovery codes, email, sessions signed out)."}
         occurred_at: {type: string, format: date-time}
         summary: {type: string, examples: ["Created SSH key deploy-key", "Signed in with password from Lagos, Nigeria"]}
         actor:
@@ -47762,7 +47854,7 @@ components:
             email: {type: [string, "null"]}
             api_key_id: {type: [string, "null"]}
             api_key_name: {type: [string, "null"]}
-        action: {type: string, description: "A dotted action name (`ssh-keys.create`, `instances.stop`) or `sign_in.succeeded` / `sign_in.failed`."}
+        action: {type: string, description: "A dotted action name (`ssh-keys.create`, `instances.stop`), `sign_in.succeeded` / `sign_in.failed`, or an `account_security.` action: `password_changed`, `password_reset`, `mfa_added`, `mfa_removed`, `passkey_added`, `passkey_removed`, `mfa_reset_by_email`, `recovery_codes_regenerated`, `email_changed`, `sessions_revoked`."}
         target:
           type: [object, "null"]
           properties:
@@ -47795,13 +47887,25 @@ components:
             new_country: {type: boolean}
             new_device: {type: boolean}
             impossible_travel: {type: boolean}
-        detail: {type: [object, array, string, "null"], description: Extra JSON from older audit sources, or null.}
-    AuditLogPage:
+        account_security:
+          type: [object, "null"]
+          description: "Set on an account_security row: never a code, an address or anything the member typed."
+          properties:
+            factor_type: {type: [string, "null"], enum: [totp, webauthn, null]}
+            mfa_enabled: {type: [boolean, "null"], description: "For a removal: whether two-factor stays on."}
+            sessions_revoked: {type: boolean, description: "Whether the change signed the member out of every session."}
+            browser: {type: [string, "null"]}
+            os: {type: [string, "null"]}
+        detail:
+          type: [object, "null"]
+          additionalProperties: true
+          description: "Extra JSON kept by older audit sources (a before and after state), or null. A value that is not an object is under `value`."
+    AuditLogList:
       type: object
-      required: [items, next_cursor]
+      required: [data, next_cursor]
       properties:
-        items: {type: array, items: {$ref: "#/components/schemas/AuditLogEntry"}}
-        next_cursor: {type: string, description: Empty on the last page.}
+        data: {type: array, items: {$ref: "#/components/schemas/AuditLogEntry"}}
+        next_cursor: {type: [string, "null"], description: "Null on the last page."}
     Problem:
       type: object
       description: "Every error is an RFC 9457 problem document (`application/problem+json`)."
@@ -47836,6 +47940,22 @@ components:
           type: string
           format: date-time
           description: "Present on `TOP_UP_LIMIT_REACHED` and `TOP_UP_COOLDOWN`: when a card top-up may be tried again (RFC 3339, UTC)."
+        grace_until:
+          type: [string, "null"]
+          format: date-time
+          description: "Present on `PRO_RENEWAL_REQUIRED`: when Pantech Pro lapses unless renewed."
+        amount_needed_minor:
+          type: integer
+          description: "Present on `PRO_RENEWAL_REQUIRED`: how much more credit the month needs, in minor units of `currency`."
+        total_minor:
+          type: integer
+          description: "Present on `PRO_RENEWAL_REQUIRED`: the month's total with VAT, in minor units."
+        credit_balance_minor:
+          type: integer
+          description: "Present on `PRO_RENEWAL_REQUIRED`: the organization's credit, in minor units."
+        currency:
+          type: string
+          description: "Present on `PRO_RENEWAL_REQUIRED`: `NGN` or `USD`."
         errors:
           type: array
           description: "Present on `VALIDATION_FAILED`: one entry per invalid field."
@@ -49587,10 +49707,11 @@ components:
         acknowledged_by_user_id: {type: [string, "null"]}
     AlertRuleList:
       type: object
-      required: [data, next_cursor, database_alert_rules]
+      required: [data, next_cursor, alert_types, database_alert_rules]
       properties:
         data: {type: array, items: {$ref: "#/components/schemas/AlertRule"}}
-        next_cursor: {type: [string, "null"]}
+        next_cursor: {type: [string, "null"], description: "Always null: the list is one page (at most one rule per type)."}
+        alert_types: {type: array, description: "The catalogue of alert types with their parameters and ranges, as the console shows it.", items: {$ref: "#/components/schemas/AlertTypeSpec"}}
         database_alert_rules: {$ref: "#/components/schemas/DatabaseAlertRulesPointer"}
     AlertList:
       type: object

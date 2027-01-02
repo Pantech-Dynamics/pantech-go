@@ -803,11 +803,12 @@ type AuditLogParams struct {
 	ResourceID string
 	// `allowed` or `refused`.
 	Outcome string
-	// `action` or `sign_in`.
+	// `action`, `sign_in` or `account_security` (AuditLogKind constants).
 	Kind string
-	// Only entries at or after this time.
+	// Only entries at or after this time (inclusive). Earlier than 13 months
+	// ago is read as 13 months ago.
 	From time.Time
-	// Only entries before this time.
+	// Only entries before this time (exclusive).
 	To time.Time
 	// Entries per page: 1 to 100 for List (50 when left out), 1 to 5,000 for
 	// Export (5,000 when left out).

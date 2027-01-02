@@ -312,7 +312,8 @@ func WithNoRetry() RequestOption {
 // redelivering a webhook, non-replaying object storage actions such as
 // creating or revoking an access key, emptying a bucket, copying or deleting
 // objects, or starting/completing a multipart upload, revealing a one-click
-// app's password, creating a tunnel credential, and testing an alert rule),
+// app's password, creating a tunnel credential, and changing, deleting or testing an alert rule
+// or acknowledging an alert),
 // which are retried only on 429. A 429 ALERT_TEST_TOO_SOON is returned at
 // once. A non-2xx answer is returned as an *Error.
 func (c *Client) Do(ctx context.Context, method, path string, query url.Values, body, out any, opts ...RequestOption) error {

@@ -163,6 +163,12 @@ func TestRoutesThatDoNotReplayAreNotRetried(t *testing.T) {
 			return err
 		},
 		"POST /alert-rules/{id}/test": func(c *Client) error { _, err := c.Alerts.TestRule(ctx, "alr_1"); return err },
+		"PATCH /alert-rules/{id}": func(c *Client) error {
+			_, err := c.Alerts.UpdateRule(ctx, "alr_1", UpdateAlertRuleRequest{Enabled: Ptr(true)})
+			return err
+		},
+		"DELETE /alert-rules/{id}":      func(c *Client) error { return c.Alerts.DeleteRule(ctx, "alr_1") },
+		"POST /alerts/{id}/acknowledge": func(c *Client) error { _, err := c.Alerts.Acknowledge(ctx, "alt_1"); return err },
 	}
 	for name, call := range calls {
 		for _, code := range []int{500, 502, 503, 504} {

@@ -7507,13 +7507,39 @@ type AlertRule struct {
 	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
-// AlertRuleList is the organization's alert rules, and where the database
-// alert rules are.
+// AlertRuleList is the organization's alert rules, the catalogue of alert
+// types, and where the database alert rules are.
 type AlertRuleList struct {
 	Data []AlertRule `json:"data"`
 	// Always nil: there is at most one rule per type.
-	NextCursor         *string                   `json:"next_cursor"`
+	NextCursor *string `json:"next_cursor"`
+	// The catalogue of alert types with their parameters and ranges, as the
+	// console shows it.
+	AlertTypes         []AlertTypeSpec           `json:"alert_types"`
 	DatabaseAlertRules DatabaseAlertRulesPointer `json:"database_alert_rules"`
+}
+
+// AlertTypeSpec describes an alert type: what it watches, how often it is
+// checked and its parameters.
+type AlertTypeSpec struct {
+	// One of the AlertType constants.
+	Type        string `json:"type"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	// `minute` or `hour`: how often the rule is checked.
+	Cadence string `json:"cadence"`
+	// One of the AlertSeverity constants.
+	Severity   string           `json:"severity"`
+	Parameters []AlertParamSpec `json:"parameters"`
+}
+
+// AlertParamSpec describes one parameter of an alert type.
+type AlertParamSpec struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Default     int64  `json:"default"`
+	Min         int64  `json:"min"`
+	Max         int64  `json:"max"`
 }
 
 // DatabaseAlertRulesPointer says where the database alert rules are: they
@@ -7600,14 +7626,16 @@ type AlertLink struct {
 type AuditLogEntry struct {
 	// Opaque; unique within the log.
 	ID string `json:"id"`
-	// `action` or `sign_in`.
+	// `action`, `sign_in` or `account_security` (AuditLogKind constants).
 	Kind       string    `json:"kind"`
 	OccurredAt time.Time `json:"occurred_at"`
 	// To show as is, such as "Created SSH key deploy-key".
 	Summary string        `json:"summary"`
 	Actor   AuditLogActor `json:"actor"`
-	// A dotted action name (`ssh-keys.create`, `instances.stop`) or
-	// `sign_in.succeeded` / `sign_in.failed`.
+	// A dotted action name (`ssh-keys.create`, `instances.stop`),
+	// `sign_in.succeeded` / `sign_in.failed`, or an `account_security.`
+	// action such as `account_security.password_changed`,
+	// `account_security.mfa_added` or `account_security.sessions_revoked`.
 	Action string          `json:"action"`
 	Target *AuditLogTarget `json:"target"`
 	// `allowed` or `refused`.
@@ -7621,8 +7649,31 @@ type AuditLogEntry struct {
 	Location  *AuditLogLocation `json:"location"`
 	RequestID *string           `json:"request_id"`
 	SignIn    *AuditLogSignIn   `json:"sign_in"`
-	// Extra JSON from older audit sources, or nil.
+	// Set on an account_security row: never a code, an address or anything
+	// the member typed.
+	AccountSecurity *AuditLogAccountSecurity `json:"account_security"`
+	// A JSON object kept by older audit sources (a before and after state),
+	// or JSON null. A value that is not an object is under `value`.
 	Detail json.RawMessage `json:"detail"`
+}
+
+// Audit log row kinds (AuditLogEntry.Kind, AuditLogParams.Kind).
+const (
+	AuditLogKindAction          = "action"
+	AuditLogKindSignIn          = "sign_in"
+	AuditLogKindAccountSecurity = "account_security"
+)
+
+// AuditLogAccountSecurity is a member's own security change.
+type AuditLogAccountSecurity struct {
+	// `totp` or `webauthn`, when the change is about a second factor.
+	FactorType *string `json:"factor_type"`
+	// For a removal: whether two-factor stays on.
+	MFAEnabled *bool `json:"mfa_enabled"`
+	// Whether the change signed the member out of every session.
+	SessionsRevoked bool    `json:"sessions_revoked"`
+	Browser         *string `json:"browser"`
+	OS              *string `json:"os"`
 }
 
 // AuditLogActor is who acted: a member, or an API key with its name.
@@ -7663,14 +7714,6 @@ type AuditLogSignIn struct {
 	NewCountry       bool    `json:"new_country"`
 	NewDevice        bool    `json:"new_device"`
 	ImpossibleTravel bool    `json:"impossible_travel"`
-}
-
-// AuditLogPage is one page of the audit log.
-type AuditLogPage struct {
-	Items []AuditLogEntry `json:"items"`
-	// Pass as AuditLogParams.Cursor, with the same filters, for the next
-	// page. Empty on the last page.
-	NextCursor string `json:"next_cursor"`
 }
 
 // AuditLogExport is one request's worth of the audit log as CSV.

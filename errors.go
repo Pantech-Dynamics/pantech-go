@@ -31,6 +31,18 @@ type Error struct {
 	Errors []FieldError
 	// RetryAfter is the wait the API asked for (on 429 and some 503s), or 0.
 	RetryAfter time.Duration
+	// GraceUntil, on 402 PRO_RENEWAL_REQUIRED, is when Pantech Pro lapses
+	// unless it is renewed; nil otherwise.
+	GraceUntil *time.Time
+	// AmountNeededMinor, TotalMinor and CreditBalanceMinor, on 402
+	// PRO_RENEWAL_REQUIRED, are how much more credit the month needs, the
+	// month's total with VAT and the organization's credit, in minor units of
+	// Currency; nil otherwise.
+	AmountNeededMinor  *int64
+	TotalMinor         *int64
+	CreditBalanceMinor *int64
+	// Currency is the currency of those amounts (NGN or USD), or empty.
+	Currency string
 }
 
 // FieldError is one invalid field of a validation failure.
@@ -128,9 +140,16 @@ func newError(status int, header http.Header, body []byte) *Error {
 		Detail    string       `json:"detail"`
 		RequestID string       `json:"request_id"`
 		Errors    []FieldError `json:"errors"`
+		// Set on PRO_RENEWAL_REQUIRED.
+		GraceUntil         *time.Time `json:"grace_until"`
+		AmountNeededMinor  *int64     `json:"amount_needed_minor"`
+		TotalMinor         *int64     `json:"total_minor"`
+		CreditBalanceMinor *int64     `json:"credit_balance_minor"`
+		Currency           string     `json:"currency"`
 	}
 	if err := json.Unmarshal(body, &doc); err == nil {
 		e.Type, e.Title, e.Code, e.Detail, e.RequestID, e.Errors = doc.Type, doc.Title, doc.Code, doc.Detail, doc.RequestID, doc.Errors
+		e.GraceUntil, e.AmountNeededMinor, e.TotalMinor, e.CreditBalanceMinor, e.Currency = doc.GraceUntil, doc.AmountNeededMinor, doc.TotalMinor, doc.CreditBalanceMinor, doc.Currency
 	} else if text := strings.TrimSpace(string(body)); text != "" && len(text) <= 300 && !strings.HasPrefix(text, "<") {
 		e.Detail = text
 	}
@@ -589,10 +608,16 @@ const (
 	// permission check passes. An owner turns Pro on from the console's
 	// billing page.
 	CodeProRequired = "PRO_REQUIRED"
+	// Pantech Pro's renewal is unpaid and in its grace days: the alerts and
+	// audit log pages wait for the renewal, while coverage, streaming and
+	// alerting go on (402). Error.GraceUntil says when Pro lapses, and
+	// Error.AmountNeededMinor, TotalMinor, CreditBalanceMinor and Currency
+	// what the renewal needs.
+	CodeProRenewalRequired = "PRO_RENEWAL_REQUIRED"
 	// Monitoring and alerts are not available on this deployment yet (503).
 	CodeAlertsUnavailable = "ALERTS_UNAVAILABLE"
 	// The organization already has a rule of this type: change it instead
-	// (409). A retried create that succeeded answers this too.
+	// (409).
 	CodeAlertRuleExists   = "ALERT_RULE_EXISTS"
 	CodeAlertRuleNotFound = "ALERT_RULE_NOT_FOUND"
 	CodeAlertNotFound     = "ALERT_NOT_FOUND"

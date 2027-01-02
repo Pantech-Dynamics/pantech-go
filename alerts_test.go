@@ -20,13 +20,15 @@ const alertJSON = `{"id":"alt_1","rule_id":"alr_1","type":"vm_burst","severity":
 
 func TestAlertRules(t *testing.T) {
 	rec := newRecorder(t,
-		ok(`{"data":[`+alertRuleJSON+`],"next_cursor":null,"database_alert_rules":{"managed_on":"database","path":"/public/v1/databases/{database_id}/alert-rules","description":"On each database."}}`),
+		ok(`{"data":[`+alertRuleJSON+`],"next_cursor":null,"alert_types":[{"type":"vm_burst","title":"Many servers created","description":"d",
+"cadence":"minute","severity":"warning","parameters":[{"name":"count","description":"Servers","default":5,"min":2,"max":1000}]}],"database_alert_rules":{"managed_on":"database","path":"/public/v1/databases/{database_id}/alert-rules","description":"On each database."}}`),
 		status(201, alertRuleJSON), ok(alertRuleJSON), status(204, ``), status(202, strings.Replace(alertJSON, `"test":false`, `"test":true`, 1)))
 	c := newTestClientAt(t, rec.srv.URL)
 	ctx := context.Background()
 
 	list, err := c.Alerts.ListRules(ctx)
-	if err != nil || len(list.Data) != 1 || list.NextCursor != nil || list.DatabaseAlertRules.ManagedOn != "database" {
+	if err != nil || len(list.Data) != 1 || list.NextCursor != nil || list.DatabaseAlertRules.ManagedOn != "database" ||
+		list.AlertTypes[0].Cadence != "minute" || list.AlertTypes[0].Parameters[0].Max != 1000 {
 		t.Fatalf("list %+v err %v", list, err)
 	}
 	r := list.Data[0]
@@ -133,5 +135,31 @@ func TestAlertErrors(t *testing.T) {
 	// A path id of ".." is refused before anything is sent.
 	if err := c.Alerts.DeleteRule(ctx, ".."); err == nil || rec.count() != 4 {
 		t.Fatalf("delete ..: %v after %d requests", err, rec.count())
+	}
+}
+
+func TestGetAlertRule(t *testing.T) {
+	rec := newRecorder(t, ok(alertRuleJSON), status(404, `{"title":"Alert rule not found","code":"ALERT_RULE_NOT_FOUND"}`))
+	c := newTestClientAt(t, rec.srv.URL)
+	r, err := c.Alerts.GetRule(context.Background(), "alr_1")
+	if err != nil || r.ID != "alr_1" || rec.request(0).Method != "GET" || rec.request(0).URL.Path != "/public/v1/alert-rules/alr_1" {
+		t.Fatalf("get %+v err %v", r, err)
+	}
+	if _, err := c.Alerts.GetRule(context.Background(), "alr_9"); !IsCode(err, CodeAlertRuleNotFound) {
+		t.Fatalf("404: %v", err)
+	}
+}
+
+// Creating a rule replays on its Idempotency-Key, so a lost answer is
+// retried with the same key; changing, deleting, testing and acknowledging do
+// not replay and are sent once.
+func TestAlertWritesRetryOnlyWhereReplayed(t *testing.T) {
+	rec := newRecorder(t, status(503, `{}`), status(201, alertRuleJSON))
+	c := newTestClientAt(t, rec.srv.URL)
+	if _, err := c.Alerts.CreateRule(context.Background(), CreateAlertRuleRequest{Type: AlertTypeVMBurst}); err != nil || rec.count() != 2 {
+		t.Fatalf("create: %v after %d requests", err, rec.count())
+	}
+	if k0, k1 := rec.request(0).Header.Get("Idempotency-Key"), rec.request(1).Header.Get("Idempotency-Key"); k0 == "" || k0 != k1 {
+		t.Fatalf("retry keys %q %q", k0, k1)
 	}
 }

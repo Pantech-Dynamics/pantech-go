@@ -14,16 +14,19 @@ import (
 // tell: nothing is ever blocked or changed.
 //
 // Every call answers 402 PRO_REQUIRED (CodeProRequired) when the
-// organization is not on Pantech Pro; an owner turns it on from the
-// console's billing page. Reading needs alerts:Read, changing needs
-// alerts:Manage.
+// organization has no Pantech Pro (after it lapses, reads keep working for
+// the time Pro covered), and 402 PRO_RENEWAL_REQUIRED
+// (CodeProRenewalRequired) while a renewal is unpaid in its grace days; an
+// owner turns Pro on or renews it from the console's billing page. Reading
+// needs alerts:Read, changing needs alerts:Manage.
 type AlertsService struct{ c *Client }
 
 func alertRulePath(ruleID string) string { return "/alert-rules/" + url.PathEscape(ruleID) }
 
-// ListRules lists the organization's alert rules, and where the database
-// alert rules are (they stay on each database): GET /alert-rules. There is
-// at most one rule per type, so the list is never paged.
+// ListRules lists the organization's alert rules, the catalogue of alert
+// types with their parameters and ranges, and where the database alert rules
+// are (they stay on each database): GET /alert-rules. There is at most one
+// rule per type, so the list is never paged.
 // Scope: read.
 func (s *AlertsService) ListRules(ctx context.Context, opts ...RequestOption) (*AlertRuleList, error) {
 	var out AlertRuleList
@@ -33,9 +36,19 @@ func (s *AlertsService) ListRules(ctx context.Context, opts ...RequestOption) (*
 	return &out, nil
 }
 
+// GetRule gets one alert rule: GET /alert-rules/{alert_rule_id}.
+// Scope: read.
+func (s *AlertsService) GetRule(ctx context.Context, ruleID string, opts ...RequestOption) (*AlertRule, error) {
+	var out AlertRule
+	if err := s.c.Do(ctx, "GET", alertRulePath(ruleID), nil, nil, &out, opts...); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // CreateRule adds a rule: POST /alert-rules. One rule per type: a second
-// answers 409 ALERT_RULE_EXISTS (CodeAlertRuleExists), and so does a retry
-// of a create that succeeded. Fields left out: enabled, email and inbox to
+// answers 409 ALERT_RULE_EXISTS (CodeAlertRuleExists). A retry with the same
+// Idempotency-Key returns the rule the first attempt created. Fields left out: enabled, email and inbox to
 // the owners and admins, a 60-minute cooldown. Only events after the rule is
 // created count.
 // Scope: write.
@@ -52,6 +65,7 @@ func (s *AlertsService) CreateRule(ctx context.Context, req CreateAlertRuleReque
 // Channels replaces the rule's channels as a whole: to change one channel,
 // send the rule's current channels with that one changed. Any change starts
 // the rule over: it is no longer firing and only events from now on count.
+// The API does not replay it, so it is never retried after a lost answer.
 // Scope: write.
 func (s *AlertsService) UpdateRule(ctx context.Context, ruleID string, req UpdateAlertRuleRequest, opts ...RequestOption) (*AlertRule, error) {
 	var out AlertRule
@@ -63,7 +77,8 @@ func (s *AlertsService) UpdateRule(ctx context.Context, ruleID string, req Updat
 
 // DeleteRule deletes a rule: DELETE /alert-rules/{alert_rule_id}. Its past
 // alerts stay in the history. Deleting only stops notices, so it needs the
-// write scope, not delete.
+// write scope, not delete. It is never retried after a lost answer: a
+// repeat would answer 404 ALERT_RULE_NOT_FOUND.
 // Scope: write.
 func (s *AlertsService) DeleteRule(ctx context.Context, ruleID string, opts ...RequestOption) error {
 	return s.c.Do(ctx, "DELETE", alertRulePath(ruleID), nil, nil, nil, opts...)
@@ -111,7 +126,8 @@ func (s *AlertsService) All(ctx context.Context, params *PageParams, opts ...Req
 }
 
 // Acknowledge marks an alert seen: POST /alerts/{alert_id}/acknowledge.
-// Acknowledging again keeps the first time and person.
+// Acknowledging again keeps the first time and person. It is never retried
+// after a lost answer.
 // Scope: write.
 func (s *AlertsService) Acknowledge(ctx context.Context, alertID string, opts ...RequestOption) (*Alert, error) {
 	var out Alert

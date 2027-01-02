@@ -86,6 +86,7 @@ var operationMethods = map[string]any{
 	"revokeTunnelCredential":                  (*TunnelsService).RevokeCredential,
 	"getTunnelSummary":                        (*TunnelsService).Summary,
 	"listAlertRules":                          (*AlertsService).ListRules,
+	"getAlertRule":                            (*AlertsService).GetRule,
 	"createAlertRule":                         (*AlertsService).CreateRule,
 	"updateAlertRule":                         (*AlertsService).UpdateRule,
 	"deleteAlertRule":                         (*AlertsService).DeleteRule,

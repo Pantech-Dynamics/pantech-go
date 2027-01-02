@@ -46,9 +46,12 @@ var noReplay = []struct {
 	{http.MethodPost, regexp.MustCompile(`^/databases/[^/]+/iam-token$`)},
 	{http.MethodPost, regexp.MustCompile(`^/instances/[^/]+/app/credentials$`)},
 	{http.MethodPost, regexp.MustCompile(`^/tunnel-credentials$`)},
-	// The alert handlers do not keep an idempotency record: a retried test
-	// would send a second test alert.
+	// Alert rule changes, tests and acknowledgements are not replayed: a
+	// retried test would send a second test alert. (Creating a rule is.)
+	{http.MethodPatch, regexp.MustCompile(`^/alert-rules/[^/]+$`)},
+	{http.MethodDelete, regexp.MustCompile(`^/alert-rules/[^/]+$`)},
 	{http.MethodPost, regexp.MustCompile(`^/alert-rules/[^/]+/test$`)},
+	{http.MethodPost, regexp.MustCompile(`^/alerts/[^/]+/acknowledge$`)},
 }
 
 // notRetried429 are the 429 codes that are returned at once, even though a

@@ -10,19 +10,28 @@ import (
 // change made through the console and the API, newest first. History is 13
 // months.
 //
+// Rows are only kept for the time the organization had Pantech Pro (paid or
+// granted months and the grace days after them). Kinds: `action` (a change
+// made through the console or the API), `sign_in` and `account_security` (a
+// member's own security change, such as a password change or a new
+// passkey).
+//
 // Access: the key's member must hold audit_logs:Read (owners and admins do;
 // a member needs a policy that names it, as `*:Read` does not), and the
 // key's own policy must name audit_logs:Read: a key with no policy, even an
 // owner's, cannot read the audit log (403). Then the organization must be on
-// Pantech Pro, else 402 PRO_REQUIRED (CodeProRequired).
+// Pantech Pro, else 402 PRO_REQUIRED (CodeProRequired), or 402
+// PRO_RENEWAL_REQUIRED (CodeProRenewalRequired) while a renewal is unpaid in
+// its grace days. After Pro lapses, the log stays readable for the time Pro
+// covered.
 type AuditLogService struct{ c *Client }
 
 // List gets one page of the audit log: GET /audit-log. Filters combine with
 // AND. Pass the page's NextCursor back as params.Cursor, with the same
-// filters, for the next page; it is empty on the last.
+// filters, for the next page; it is nil on the last.
 // Scope: read.
-func (s *AuditLogService) List(ctx context.Context, params *AuditLogParams, opts ...RequestOption) (*AuditLogPage, error) {
-	var out AuditLogPage
+func (s *AuditLogService) List(ctx context.Context, params *AuditLogParams, opts ...RequestOption) (*Page[AuditLogEntry], error) {
+	var out Page[AuditLogEntry]
 	if err := s.c.Do(ctx, "GET", "/audit-log", params.values(), nil, &out, opts...); err != nil {
 		return nil, err
 	}
@@ -30,31 +39,16 @@ func (s *AuditLogService) List(ctx context.Context, params *AuditLogParams, opts
 }
 
 // All iterates over every audit log entry matching params, newest first,
-// fetching pages as needed. It stops at the first error, which it yields. A
-// cursor that repeats ends the loop.
+// fetching pages as needed. It stops at the first error, which it yields.
 func (s *AuditLogService) All(ctx context.Context, params *AuditLogParams, opts ...RequestOption) iter.Seq2[AuditLogEntry, error] {
 	var p AuditLogParams
 	if params != nil {
 		p = *params
 	}
-	return func(yield func(AuditLogEntry, error) bool) {
-		for {
-			page, err := s.List(ctx, &p, opts...)
-			if err != nil {
-				yield(AuditLogEntry{}, err)
-				return
-			}
-			for _, entry := range page.Items {
-				if !yield(entry, nil) {
-					return
-				}
-			}
-			if page.NextCursor == "" || page.NextCursor == p.Cursor {
-				return
-			}
-			p.Cursor = page.NextCursor
-		}
-	}
+	return paginate(p.Cursor, func(cursor string) (*Page[AuditLogEntry], error) {
+		p.Cursor = cursor
+		return s.List(ctx, &p, opts...)
+	})
 }
 
 // Export downloads the audit log with the same filters as List, as CSV: GET

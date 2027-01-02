@@ -11,17 +11,23 @@ const auditEntryJSON = `{"id":"ae_1","kind":"action","occurred_at":"2027-01-02T1
 "actor":{"kind":"api_key","user_id":"usr_1","name":"Ada","email":"ada@example.com","api_key_id":"key_1","api_key_name":"ci"},
 "action":"ssh-keys.create","target":{"type":"sshk","id":"sshk_1","name":"deploy-key"},"outcome":"allowed","result":"succeeded",
 "status":201,"error_code":null,"ip":"198.51.100.7","user_agent":"pantech-go/0.18.0",
-"location":{"city":"Lagos","country_code":"NG","country_name":"Nigeria","network":null},"request_id":"req_1","sign_in":null,"detail":null}`
+"location":{"city":"Lagos","country_code":"NG","country_name":"Nigeria","network":null},"request_id":"req_1","sign_in":null,"account_security":null,"detail":null}`
 
 const auditSignInJSON = `{"id":"ae_2","kind":"sign_in","occurred_at":"2027-01-02T09:00:00Z","summary":"Signed in with password from Lagos, Nigeria",
 "actor":{"kind":"member","user_id":"usr_1","name":"Ada","email":"ada@example.com","api_key_id":null,"api_key_name":null},
 "action":"sign_in.succeeded","target":null,"outcome":"allowed","result":"success","status":null,"error_code":null,"ip":"198.51.100.7",
 "user_agent":"Mozilla/5.0","location":null,"request_id":null,
 "sign_in":{"method":"password","second_factor":"totp","failure_reason":null,"browser":"Firefox","os":"Linux","new_country":true,"new_device":false,"impossible_travel":false},
-"detail":{"source":"legacy"}}`
+"account_security":null,"detail":{"source":"legacy"}}`
+
+const auditSecurityJSON = `{"id":"ae_3","kind":"account_security","occurred_at":"2027-01-02T08:00:00Z","summary":"Added a passkey",
+"actor":{"kind":"member","user_id":"usr_1","name":"Ada","email":"ada@example.com","api_key_id":null,"api_key_name":null},
+"action":"account_security.passkey_added","target":null,"outcome":"allowed","result":"succeeded","status":null,"error_code":null,
+"ip":"198.51.100.7","user_agent":"Mozilla/5.0","location":null,"request_id":null,"sign_in":null,
+"account_security":{"factor_type":"webauthn","mfa_enabled":null,"sessions_revoked":false,"browser":"Firefox","os":"Linux"},"detail":null}`
 
 func TestAuditLogList(t *testing.T) {
-	rec := newRecorder(t, ok(`{"items":[`+auditEntryJSON+`],"next_cursor":"c2"}`), ok(`{"items":[`+auditSignInJSON+`],"next_cursor":""}`))
+	rec := newRecorder(t, ok(`{"data":[`+auditEntryJSON+`],"next_cursor":"c2"}`), ok(`{"data":[`+auditSignInJSON+`,`+auditSecurityJSON+`],"next_cursor":null}`))
 	c := newTestClientAt(t, rec.srv.URL)
 	ctx := context.Background()
 	from := time.Date(2027, 1, 1, 0, 0, 0, 0, time.FixedZone("WAT", 3600))
@@ -34,7 +40,7 @@ func TestAuditLogList(t *testing.T) {
 		}
 		got = append(got, e)
 	}
-	if len(got) != 2 || rec.count() != 2 {
+	if len(got) != 3 || rec.count() != 2 {
 		t.Fatalf("got %d entries in %d requests", len(got), rec.count())
 	}
 	q := rec.request(0).URL.Query()
@@ -59,19 +65,27 @@ func TestAuditLogList(t *testing.T) {
 	if s.Target != nil || s.Location != nil || !s.SignIn.NewCountry || *s.SignIn.SecondFactor != "totp" || !strings.Contains(string(s.Detail), "legacy") {
 		t.Fatalf("sign-in %+v", s)
 	}
+	sec := got[2]
+	if sec.Kind != AuditLogKindAccountSecurity || *sec.AccountSecurity.FactorType != "webauthn" || sec.AccountSecurity.MFAEnabled != nil ||
+		sec.AccountSecurity.SessionsRevoked || *sec.AccountSecurity.OS != "Linux" || string(sec.Detail) != "null" {
+		t.Fatalf("account security %+v", sec)
+	}
+	if got[0].AccountSecurity != nil {
+		t.Fatal("an action row has account_security")
+	}
 }
 
 func TestAuditLogPageAndErrors(t *testing.T) {
-	rec := newRecorder(t, ok(`{"items":[],"next_cursor":""}`),
+	rec := newRecorder(t, ok(`{"data":[],"next_cursor":null}`),
 		status(402, `{"title":"Pantech Pro required","code":"PRO_REQUIRED"}`),
 		status(422, `{"title":"Filter by member","code":"FILTER_BY_MEMBER"}`))
 	c := newTestClientAt(t, rec.srv.URL)
 	ctx := context.Background()
 	page, err := c.AuditLog.List(ctx, nil)
-	if err != nil || len(page.Items) != 0 || page.NextCursor != "" || rec.request(0).URL.RawQuery != "" {
+	if err != nil || len(page.Data) != 0 || page.HasMore() || rec.request(0).URL.RawQuery != "" {
 		t.Fatalf("page %+v err %v query %q", page, err, rec.request(0).URL.RawQuery)
 	}
-	if _, err := c.AuditLog.List(ctx, &AuditLogParams{Kind: "sign_in"}); !IsCode(err, CodeProRequired) {
+	if _, err := c.AuditLog.List(ctx, &AuditLogParams{Kind: AuditLogKindAccountSecurity}); !IsCode(err, CodeProRequired) || rec.request(1).URL.Query().Get("kind") != "account_security" {
 		t.Fatalf("402: %v", err)
 	}
 	for _, err := range c.AuditLog.All(ctx, nil) {
@@ -104,5 +118,22 @@ func TestAuditLogExport(t *testing.T) {
 	}
 	if _, err := c.AuditLog.Export(ctx, nil); !IsCode(err, CodeProRequired) {
 		t.Fatalf("402: %v", err)
+	}
+}
+
+func TestProRenewalRequired(t *testing.T) {
+	rec := newRecorder(t, status(402, `{"title":"Pantech Pro renewal required","code":"PRO_RENEWAL_REQUIRED","detail":"Renew Pantech Pro to open this page.",
+"grace_until":"2027-01-09T00:00:00Z","amount_needed_minor":612500,"total_minor":1612500,"credit_balance_minor":1000000,"currency":"NGN"}`),
+		status(402, `{"title":"Pantech Pro required","code":"PRO_REQUIRED"}`))
+	c := newTestClientAt(t, rec.srv.URL)
+	_, err := c.AuditLog.List(context.Background(), nil)
+	e, ok := AsError(err)
+	if !ok || e.Code != CodeProRenewalRequired || e.GraceUntil == nil || !e.GraceUntil.Equal(time.Date(2027, 1, 9, 0, 0, 0, 0, time.UTC)) ||
+		*e.AmountNeededMinor != 612500 || *e.TotalMinor != 1612500 || *e.CreditBalanceMinor != 1000000 || e.Currency != "NGN" || rec.count() != 1 {
+		t.Fatalf("renewal error %+v after %d requests", e, rec.count())
+	}
+	_, err = c.Alerts.ListRules(context.Background())
+	if e, _ := AsError(err); e.Code != CodeProRequired || e.GraceUntil != nil || e.AmountNeededMinor != nil || e.Currency != "" {
+		t.Fatalf("pro required %+v", e)
 	}
 }
